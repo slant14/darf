@@ -1,0 +1,124 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * DARF design tokens (spec §7).
+ *
+ * Brand green #22E06B with the #2BF07C→#10B457 gradient; dark surfaces
+ * #0A0B0D / #141619 / #1D2024 / #2A2E33; 16px card radius, 12px chips.
+ * Discipline colours (soccer blue / boxing red) are NOT theme-dependent and
+ * live in tailwind.config.js as fixed hex so charts and badges always agree.
+ */
+@layer base {
+  :root {
+    --background: 210 20% 98%;
+    --foreground: 216 20% 12%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 216 20% 12%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 216 20% 12%;
+
+    --primary: 143 75% 42%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 214 20% 94%;
+    --secondary-foreground: 216 20% 20%;
+
+    --muted: 214 20% 94%;
+    --muted-foreground: 215 14% 42%;
+
+    --accent: 143 60% 94%;
+    --accent-foreground: 143 75% 22%;
+
+    --destructive: 0 72% 46%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 214 18% 88%;
+    --input: 214 18% 88%;
+    --ring: 143 75% 45%;
+
+    --radius: 12px;
+  }
+
+  .dark {
+    --background: 220 13% 5%;
+    --foreground: 210 16% 93%;
+
+    --card: 216 11% 9%;
+    --card-foreground: 210 16% 93%;
+
+    --popover: 214 11% 13%;
+    --popover-foreground: 210 16% 93%;
+
+    --primary: 143 75% 51%;
+    --primary-foreground: 220 13% 5%;
+
+    --secondary: 214 11% 13%;
+    --secondary-foreground: 210 16% 93%;
+
+    --muted: 214 11% 13%;
+    --muted-foreground: 214 10% 62%;
+
+    --accent: 213 10% 18%;
+    --accent-foreground: 143 75% 60%;
+
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 210 16% 96%;
+
+    --border: 213 10% 18%;
+    --input: 213 10% 18%;
+    --ring: 143 75% 51%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  /* Tabular figures keep KPI numbers from jittering as they animate/refresh. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  .brand-gradient {
+    background-image: linear-gradient(135deg, #2bf07c 0%, #10b457 100%);
+  }
+
+  .brand-text-gradient {
+    background-image: linear-gradient(135deg, #2bf07c 0%, #10b457 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Focus ring used by every interactive control. */
+  .focus-ring {
+    @apply outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2;
+  }
+}
+
+/* Recharts renders an SVG that inherits the page font; keep tooltips on-theme. */
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 999px;
+}

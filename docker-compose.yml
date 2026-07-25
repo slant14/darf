@@ -1,0 +1,79 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: darf
+      POSTGRES_PASSWORD: darf
+      POSTGRES_DB: darf
+    ports:
+      # Host port 15432 to avoid clashing with other Postgres instances on this
+      # machine. The backend connects to postgres:5432 over the compose network
+      # regardless; this publish is only for host-side tools (psql, migrator).
+      - "15432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U darf -d darf"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000" # S3 API
+      - "9001:9001" # console
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+
+  # The bucket is created and made publicly readable by the API on boot
+  # (media.Storage.EnsureBucket), so no separate one-shot setup container.
+  backend:
+    build:
+      context: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      HTTP_ADDR: ":8080"
+      DATABASE_URL: "postgres://darf:darf@postgres:5432/darf?sslmode=disable"
+      JWT_SECRET: "dev-insecure-jwt-secret-change-me"
+      CORS_ORIGINS: "http://localhost:5173"
+      # Inside the compose network the API reaches MinIO at http://minio:9000;
+      # presigned URLs handed to the browser must use the host-visible address.
+      S3_ENDPOINT: "http://minio:9000"
+      S3_PUBLIC_URL: "http://localhost:9000/darf"
+      S3_PRESIGN_ENDPOINT: "http://localhost:9000"
+      S3_BUCKET: "darf"
+      S3_ACCESS_KEY: "minioadmin"
+      S3_SECRET_KEY: "minioadmin"
+      S3_USE_PATH_STYLE: "true"
+      APP_API_KEY: "darf-dev-app-key"
+    ports:
+      - "8080:8080"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: "http://localhost:8080/api/v1"
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  pgdata:
+  miniodata:

@@ -1,0 +1,27 @@
+# Env / secrets
+.env
+*.local
+
+# Go
+backend/bin/
+/backend/api
+/backend/seed
+*.test
+coverage.out
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+yarn-error.log*
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Docker volumes (if bind-mounted locally)
+pgdata/
+miniodata/

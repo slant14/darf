@@ -1,0 +1,22 @@
+# Test overlay: `make test-backend` runs the Go suite in a disposable container
+# so a local Go toolchain is not required.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm backend-test
+#
+# It builds the `test` stage of backend/Dockerfile, which reuses the build
+# stage's warm module cache. The suite is pure unit tests (rollup maths, JWTs,
+# cursors, domain rules), so it needs no database and starts nothing else.
+services:
+  backend-test:
+    build:
+      context: ./backend
+      target: test
+    command: ["go", "test", "./..."]
+
+  # The portal's check is a strict TypeScript pass over the whole app, which is
+  # what catches drift between the React code and the API response types.
+  frontend-test:
+    build:
+      context: ./frontend
+      target: test
+    command: ["npx", "tsc", "--noEmit"]
