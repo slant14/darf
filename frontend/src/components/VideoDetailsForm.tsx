@@ -1,17 +1,18 @@
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 
+import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
 import { Field, Label } from '@/components/ui/label'
 import { SimpleSelect } from '@/components/ui/select'
-import { Switch } from '@/components/ui/misc'
 import { cn } from '@/lib/utils'
-import { CANONICAL_TAGS, SKILL_LEVELS, SPORTS, tagLabel } from '@/lib/tokens'
-import type { CreateVideoPayload, SkillLevel, Sport } from '@/types/api'
+import { CANONICAL_TAGS, SKILL_LEVELS, tagLabel } from '@/lib/tokens'
+import type { CreateVideoPayload, SkillLevel } from '@/types/api'
 
 // `points` is coerced because number inputs hand back strings. The backend only
 // requires non-negative; 120–430 is the seeded convention shown as a hint.
@@ -20,11 +21,10 @@ export const videoSchema = z.object({
   title_en: z.string().trim().optional(),
   description_ru: z.string().trim().optional(),
   description_en: z.string().trim().optional(),
-  sport: z.enum(['soccer', 'boxing']),
   skill_level: z.enum(['novice', 'beginner', 'intermediate', 'advanced', 'expert']),
   tags: z.array(z.string()),
   points: z.coerce.number().int().min(0).max(100000),
-  is_free: z.boolean(),
+  trainer_id: z.string(),
 })
 
 export type VideoFormValues = z.infer<typeof videoSchema>
@@ -34,11 +34,10 @@ export const emptyVideoForm: VideoFormValues = {
   title_en: '',
   description_ru: '',
   description_en: '',
-  sport: 'soccer',
   skill_level: 'novice',
   tags: [],
   points: 200,
-  is_free: true,
+  trainer_id: '',
 }
 
 /** Trims optional strings to null so the API stores absence, not empty text. */
@@ -49,11 +48,11 @@ export function toPayload(values: VideoFormValues): CreateVideoPayload {
     title_en: orNull(values.title_en),
     description_ru: orNull(values.description_ru),
     description_en: orNull(values.description_en),
-    sport: values.sport,
     skill_level: values.skill_level,
     tags: values.tags,
     points: values.points,
-    is_free: values.is_free,
+    // An empty selection clears the attribution; the API reads '' as "no trainer".
+    trainer_id: values.trainer_id ? values.trainer_id : '',
   }
 }
 
@@ -62,13 +61,22 @@ export function VideoDetailsForm({
   onSubmit,
   submitLabel,
   extraActions,
+  /** The DARF library has no trainers to credit. */
+  showTrainer = true,
 }: {
   defaultValues: VideoFormValues
   onSubmit: (values: VideoFormValues) => Promise<void>
   submitLabel: string
   extraActions?: React.ReactNode
+  showTrainer?: boolean
 }) {
   const { t, i18n } = useTranslation()
+  const trainers = useQuery({
+    queryKey: ['trainers'],
+    queryFn: () => api.trainers.list(),
+    enabled: showTrainer,
+  })
+
   const {
     register,
     control,
@@ -101,21 +109,6 @@ export function VideoDetailsForm({
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Field label={t('upload.sport')}>
-          <Controller
-            control={control}
-            name="sport"
-            render={({ field }) => (
-              <SimpleSelect
-                value={field.value}
-                onValueChange={(v) => field.onChange(v as Sport)}
-                ariaLabel={t('upload.sport')}
-                options={SPORTS.map((s) => ({ value: s, label: t(`sports.${s}`) }))}
-              />
-            )}
-          />
-        </Field>
-
         <Field label={t('upload.level')}>
           <Controller
             control={control}
@@ -130,6 +123,26 @@ export function VideoDetailsForm({
             )}
           />
         </Field>
+
+        {showTrainer && (
+          <Field label={t('upload.trainer')} hint={t('upload.trainerHint')}>
+            <Controller
+              control={control}
+              name="trainer_id"
+              render={({ field }) => (
+                <SimpleSelect
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  ariaLabel={t('upload.trainer')}
+                  options={[
+                    { value: '', label: t('videos.noTrainer') },
+                    ...(trainers.data?.items ?? []).map((tr) => ({ value: tr.id, label: tr.name })),
+                  ]}
+                />
+              )}
+            />
+          </Field>
+        )}
 
         <Field label={t('upload.points')} htmlFor="points" hint={t('upload.pointsHint')}>
           <Input id="points" type="number" min={0} step={10} {...register('points')} />
@@ -174,20 +187,6 @@ export function VideoDetailsForm({
                 )
               })}
             </div>
-          </div>
-        )}
-      />
-
-      <Controller
-        control={control}
-        name="is_free"
-        render={({ field }) => (
-          <div className="flex items-center justify-between rounded-card border border-border p-4">
-            <div className="space-y-0.5 pr-4">
-              <Label htmlFor="is_free">{t('upload.isFree')}</Label>
-              <p className="text-xs text-muted-foreground">{t('upload.isFreeHint')}</p>
-            </div>
-            <Switch id="is_free" checked={field.value} onCheckedChange={field.onChange} />
           </div>
         )}
       />

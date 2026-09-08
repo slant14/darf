@@ -13,107 +13,44 @@ import (
 // genVideo is the subset of a persisted video the generator needs.
 type genVideo struct {
 	ID          string
+	ClubKey     string // "" for the general DARF library
 	Duration    int
-	Points      int
-	IsFree      bool
 	Level       domain.SkillLevel
 	Popularity  float64
 	PublishedAt time.Time
 }
 
-// viewer is one synthetic app user. Platform/language/country are properties of
-// the device, so they stay fixed for the user's whole history.
-type viewer struct {
-	ID       string
-	Platform domain.Platform
-	Language domain.Language
-	Country  string
+// genStudent is one activated student the generator produces training for.
+type genStudent struct {
+	ID        string
+	AppUserID string
+	ClubKey   string
+	// Commitment scales how often this student trains: clubs always have a core
+	// that trains most days and a tail that shows up occasionally.
+	Commitment float64
+	// Level bias keeps younger squads on easier drills.
+	MaxLevel int
+	JoinedAt time.Time
 }
 
-// userBatch collects one viewer's events; it maps 1:1 onto the envelope the
+// studentBatch collects one student's events; it maps 1:1 onto the envelope the
 // mobile contract posts to /app/events.
-type userBatch struct {
-	viewer viewer
-	events []analytics.BatchEvent
+type studentBatch struct {
+	student genStudent
+	events  []analytics.BatchEvent
 }
 
-// Weighted country mix from the brief: RU-dominant with a CIS core and a tail.
-var countryMix = []struct {
-	code   string
-	weight float64
-}{
-	{"RU", 55}, {"KZ", 12}, {"BY", 8}, {"UA", 7}, {"UZ", 5},
-	{"AM", 4}, {"GE", 3}, {"DE", 3}, {"IL", 2}, {"US", 1},
+// levelReach models how far down the difficulty ladder a student will go.
+var levelOrder = map[domain.SkillLevel]int{
+	domain.LevelNovice: 1, domain.LevelBeginner: 2, domain.LevelIntermediate: 3,
+	domain.LevelAdvanced: 4, domain.LevelExpert: 5,
 }
 
-func pickCountry(rng *rand.Rand) string {
-	total := 0.0
-	for _, c := range countryMix {
-		total += c.weight
-	}
-	r := rng.Float64() * total
-	for _, c := range countryMix {
-		if r < c.weight {
-			return c.code
-		}
-		r -= c.weight
-	}
-	return "RU"
-}
-
-// pickViewer biases selection towards a small core of heavy users: roughly a
-// third of plays come from the most active ~12% of the audience. Without this
-// every play lands on a different account and unique_viewers tracks views
-// almost exactly, which is not how a real catalogue behaves.
-func pickViewer(rng *rand.Rand, viewers []viewer) viewer {
-	core := len(viewers) * 12 / 100
-	if core > 0 && rng.Float64() < 0.35 {
-		return viewers[rng.Intn(core)]
-	}
-	return viewers[rng.Intn(len(viewers))]
-}
-
-func makeViewers(rng *rand.Rand, n int) []viewer {
-	vs := make([]viewer, n)
-	for i := range vs {
-		platform := domain.PlatformAndroid
-		if rng.Float64() < 0.60 { // ~60% iOS / ~40% Android
-			platform = domain.PlatformIOS
-		}
-		language := domain.LangEN
-		if rng.Float64() < 0.80 { // ~80% RU / ~20% EN
-			language = domain.LangRU
-		}
-		vs[i] = viewer{
-			ID:       fmt.Sprintf("app-user-%05d", i+1),
-			Platform: platform,
-			Language: language,
-			Country:  pickCountry(rng),
-		}
-	}
-	return vs
-}
-
-// levelReach models the catalogue shape the brief asks for: novice lessons pull
-// the widest audience and reach narrows as difficulty climbs.
-var levelReach = map[domain.SkillLevel]float64{
-	domain.LevelNovice:       1.25,
-	domain.LevelBeginner:     1.10,
-	domain.LevelIntermediate: 0.92,
-	domain.LevelAdvanced:     0.74,
-	domain.LevelExpert:       0.58,
-}
-
-// generate builds ~`days` days of realistic events for every video and returns
-// them grouped per viewer, ready to be ingested as mobile-contract batches.
-func generate(rng *rand.Rand, videos []genVideo, viewers []viewer, days int, now time.Time) []*userBatch {
+// generate builds `days` of realistic training for every student and returns the
+// events grouped per student, ready to be ingested as mobile-contract batches.
+func generate(rng *rand.Rand, videos []genVideo, roster []genStudent, days int, now time.Time) []*studentBatch {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	windowStart := today.AddDate(0, 0, -(days - 1))
-
-	byUser := make(map[string]*userBatch, len(viewers))
-	for _, v := range viewers {
-		byUser[v.ID] = &userBatch{viewer: v}
-	}
 
 	eventSeq := 0
 	nextClientID := func() *string {
@@ -122,70 +59,84 @@ func generate(rng *rand.Rand, videos []genVideo, viewers []viewer, days int, now
 		return &s
 	}
 
-	for _, video := range videos {
-		// Per-video constants: how far viewers get, how they rate it, and how
-		// well the card converts impressions into views.
-		endRetention := 0.35 + rng.Float64()*0.20 // 35–55% reach the end
-		ratingMean := 3.8 + rng.Float64()*1.1     // 3.8–4.9 stars
-		ctr := 0.14 + rng.Float64()*0.16          // 14–30% of impressions convert
-		alpha := 0.65 + rng.Float64()*0.25        // retention curve steepness
+	// Per-video constants: how well it holds attention and how it is rated.
+	type videoProfile struct {
+		endRetention float64
+		ratingMean   float64
+		alpha        float64
+	}
+	profiles := make(map[string]videoProfile, len(videos))
+	for _, v := range videos {
+		profiles[v.ID] = videoProfile{
+			endRetention: 0.42 + rng.Float64()*0.22, // 42–64% finish the drill
+			ratingMean:   3.9 + rng.Float64()*1.0,   // 3.9–4.9 stars
+			alpha:        0.65 + rng.Float64()*0.25,
+		}
+	}
+
+	out := make([]*studentBatch, 0, len(roster))
+	for _, student := range roster {
+		batch := &studentBatch{student: student}
+
+		// The trainings this student can see: the DARF library plus their club's.
+		available := make([]genVideo, 0, len(videos))
+		for _, v := range videos {
+			if v.ClubKey != "" && v.ClubKey != student.ClubKey {
+				continue
+			}
+			if levelOrder[v.Level] > student.MaxLevel {
+				continue
+			}
+			available = append(available, v)
+		}
+		if len(available) == 0 {
+			continue
+		}
 
 		start := windowStart
-		if video.PublishedAt.After(start) {
-			start = time.Date(
-				video.PublishedAt.Year(), video.PublishedAt.Month(), video.PublishedAt.Day(),
-				0, 0, 0, 0, time.UTC,
-			)
+		if student.JoinedAt.After(start) {
+			start = time.Date(student.JoinedAt.Year(), student.JoinedAt.Month(), student.JoinedAt.Day(),
+				0, 0, 0, 0, time.UTC)
 		}
 
 		for day := start; !day.After(today); day = day.AddDate(0, 0, 1) {
-			// Audience grows steadily across the window, with a weekend lift.
-			progressThroughWindow := float64(day.Sub(windowStart)) / float64(today.Sub(windowStart)+1)
-			trend := 0.62 + 0.78*progressThroughWindow
-			weekend := 1.0
-			if wd := day.Weekday(); wd == time.Saturday || wd == time.Sunday {
-				weekend = 1.28
+			// Clubs train on a weekly rhythm: more on weekdays around practice,
+			// a bounce at the weekend, and a slow ramp as the app takes hold.
+			progress := float64(day.Sub(windowStart)) / float64(today.Sub(windowStart)+1)
+			trend := 0.55 + 0.85*progress
+			weekday := 1.0
+			switch day.Weekday() {
+			case time.Saturday, time.Sunday:
+				weekday = 1.25
+			case time.Monday:
+				weekday = 0.8
 			}
-			free := 1.0
-			if video.IsFree {
-				free = 1.25
-			}
-
-			expected := 11.0 * video.Popularity * levelReach[video.Level] * trend * weekend * free
-			views := int(math.Round(expected * (0.75 + rng.Float64()*0.5)))
-			if views < 0 {
-				views = 0
-			}
-			impressions := int(math.Round(float64(views) / ctr))
-
-			// Impressions: the card was shown in a feed, nothing was watched.
-			for i := 0; i < impressions; i++ {
-				v := pickViewer(rng, viewers)
-				byUser[v.ID].events = append(byUser[v.ID].events, analytics.BatchEvent{
-					VideoID:       video.ID,
-					Type:          domain.EventImpression,
-					OccurredAt:    randomTimeIn(rng, day),
-					ClientEventID: nextClientID(),
-				})
+			chance := 0.42 * student.Commitment * trend * weekday
+			if rng.Float64() > chance {
+				continue
 			}
 
-			for i := 0; i < views; i++ {
-				v := pickViewer(rng, viewers)
-				ub := byUser[v.ID]
-				sessionID := fmt.Sprintf("sess-%s-%d-%d", day.Format("20060102"), rng.Int63(), i)
+			sessions := 1
+			if rng.Float64() < 0.28*student.Commitment {
+				sessions = 2
+			}
+			for i := 0; i < sessions; i++ {
+				video := pickVideo(rng, available)
+				p := profiles[video.ID]
 				at := randomTimeIn(rng, day)
+				sessionID := fmt.Sprintf("sess-%s-%d-%d", day.Format("20060102"), rng.Int63(), i)
 
-				// Inverse-sample the watch fraction so that the share of sessions
-				// still watching at x decays smoothly from 100% to endRetention —
-				// which is exactly the retention curve the deep-dive renders.
+				// Inverse-sample the watched fraction so the share of sessions
+				// still going at x decays smoothly to endRetention — which is
+				// exactly the retention curve the video deep-dive renders.
 				u := rng.Float64()
-				fraction := math.Pow((1-u)/(1-endRetention), 1/alpha)
+				fraction := math.Pow((1-u)/(1-p.endRetention), 1/p.alpha)
 				if fraction > 1 {
 					fraction = 1
 				}
 				watched := int(math.Round(fraction * float64(video.Duration)))
 
-				ub.events = append(ub.events, analytics.BatchEvent{
+				batch.events = append(batch.events, analytics.BatchEvent{
 					VideoID:         video.ID,
 					Type:            domain.EventViewStart,
 					SessionID:       &sessionID,
@@ -194,12 +145,10 @@ func generate(rng *rand.Rand, videos []genVideo, viewers []viewer, days int, now
 					ClientEventID:   nextClientID(),
 				})
 
-				// Progress pings carry cumulative watch seconds; the furthest
-				// position reached is what maps onto a retention decile.
 				if watched > 0 {
 					mid := watched / 3
 					if mid > 15 {
-						ub.events = append(ub.events, analytics.BatchEvent{
+						batch.events = append(batch.events, analytics.BatchEvent{
 							VideoID:         video.ID,
 							Type:            domain.EventProgress,
 							SessionID:       &sessionID,
@@ -211,7 +160,7 @@ func generate(rng *rand.Rand, videos []genVideo, viewers []viewer, days int, now
 					} else {
 						mid = 0
 					}
-					ub.events = append(ub.events, analytics.BatchEvent{
+					batch.events = append(batch.events, analytics.BatchEvent{
 						VideoID:         video.ID,
 						Type:            domain.EventProgress,
 						SessionID:       &sessionID,
@@ -223,9 +172,9 @@ func generate(rng *rand.Rand, videos []genVideo, viewers []viewer, days int, now
 				}
 
 				if fraction >= 1 {
-					// WatchSeconds is left nil: the progress pings already
-					// accounted for every second watched.
-					ub.events = append(ub.events, analytics.BatchEvent{
+					// WatchSeconds is nil: the progress pings already accounted
+					// for every second trained.
+					batch.events = append(batch.events, analytics.BatchEvent{
 						VideoID:         video.ID,
 						Type:            domain.EventViewComplete,
 						SessionID:       &sessionID,
@@ -235,51 +184,46 @@ func generate(rng *rand.Rand, videos []genVideo, viewers []viewer, days int, now
 					})
 				}
 
-				// Engagement scales with how much of the lesson was actually watched.
-				engaged := at.Add(time.Duration(watched) * time.Second)
-				if rng.Float64() < 0.14*fraction {
-					ub.events = append(ub.events, engagement(video.ID, domain.EventLike, &sessionID, engaged, nextClientID()))
-				}
-				if rng.Float64() < 0.04*fraction {
-					ub.events = append(ub.events, engagement(video.ID, domain.EventShare, &sessionID, engaged, nextClientID()))
-				}
-				if rng.Float64() < 0.025*fraction {
-					ub.events = append(ub.events, engagement(video.ID, domain.EventFollow, &sessionID, engaged, nextClientID()))
-				}
-				if rng.Float64() < 0.07*fraction {
-					ub.events = append(ub.events, analytics.BatchEvent{
+				// Students rate a drill occasionally, and mostly when they
+				// finished it.
+				if rng.Float64() < 0.09*fraction {
+					batch.events = append(batch.events, analytics.BatchEvent{
 						VideoID:       video.ID,
 						Type:          domain.EventRating,
 						SessionID:     &sessionID,
-						Value:         intPtr(sampleRating(rng, ratingMean)),
-						OccurredAt:    engaged,
+						Value:         intPtr(sampleRating(rng, p.ratingMean)),
+						OccurredAt:    at.Add(time.Duration(watched) * time.Second),
 						ClientEventID: nextClientID(),
 					})
 				}
 			}
 		}
-	}
 
-	batches := make([]*userBatch, 0, len(byUser))
-	for _, ub := range byUser {
-		if len(ub.events) > 0 {
-			batches = append(batches, ub)
+		if len(batch.events) > 0 {
+			out = append(out, batch)
 		}
 	}
-	return batches
+	return out
 }
 
-func engagement(videoID string, t domain.EventType, session *string, at time.Time, clientID *string) analytics.BatchEvent {
-	return analytics.BatchEvent{
-		VideoID:       videoID,
-		Type:          t,
-		SessionID:     session,
-		OccurredAt:    at,
-		ClientEventID: clientID,
+// pickVideo biases selection towards the popular drills so the top-trainings
+// list is stable and believable rather than uniform noise.
+func pickVideo(rng *rand.Rand, videos []genVideo) genVideo {
+	total := 0.0
+	for _, v := range videos {
+		total += v.Popularity
 	}
+	r := rng.Float64() * total
+	for _, v := range videos {
+		if r < v.Popularity {
+			return v
+		}
+		r -= v.Popularity
+	}
+	return videos[len(videos)-1]
 }
 
-// sampleRating draws a 1–5 star rating clustered around the video's mean.
+// sampleRating draws a 1–5 star rating clustered around the drill's mean.
 func sampleRating(rng *rand.Rand, mean float64) int {
 	v := int(math.Round(mean + rng.NormFloat64()*0.6))
 	if v < 1 {
@@ -291,10 +235,10 @@ func sampleRating(rng *rand.Rand, mean float64) int {
 	return v
 }
 
-// randomTimeIn spreads events across waking hours rather than uniformly, so
-// hourly patterns look plausible if anyone inspects the raw table.
+// randomTimeIn spreads training across waking hours rather than uniformly, so
+// the raw table looks like real usage if anyone inspects it.
 func randomTimeIn(rng *rand.Rand, day time.Time) time.Time {
-	hour := 7 + rng.Intn(16) // 07:00–22:59 UTC
+	hour := 7 + rng.Intn(15) // 07:00–21:59 UTC
 	return day.Add(time.Duration(hour)*time.Hour +
 		time.Duration(rng.Intn(60))*time.Minute +
 		time.Duration(rng.Intn(60))*time.Second)

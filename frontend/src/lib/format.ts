@@ -106,13 +106,32 @@ export function bilingual(
   return pair.ru ?? ''
 }
 
-/** ISO 3166-1 alpha-2 → flag emoji, for the country breakdown. */
-export function countryFlag(code: string): string {
-  if (!/^[A-Za-z]{2}$/.test(code)) return '🏳️'
-  return String.fromCodePoint(
-    ...code
-      .toUpperCase()
-      .split('')
-      .map((c) => 0x1f1e6 + c.charCodeAt(0) - 65),
-  )
+/** Prices travel as integer cents; render them as "$112.50". */
+export function money(cents: number): string {
+  if (!Number.isFinite(cents)) return '—'
+  const sign = cents < 0 ? '-' : ''
+  const abs = Math.abs(Math.round(cents))
+  return `${sign}$${Math.floor(abs / 100).toLocaleString('en-US')}.${String(abs % 100).padStart(2, '0')}`
+}
+
+/** Training time on a leaderboard row: "3 h 20 m", "45 m", "50 s". */
+export function duration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0'
+  if (seconds < 60) return `${Math.round(seconds)}s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`
+}
+
+/** "3 days ago" style recency for last-active columns. */
+export function relativeDays(iso: string | null, lang: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  const days = Math.floor((Date.now() - d.getTime()) / 86_400_000)
+  const rtf = new Intl.RelativeTimeFormat(lang.startsWith('en') ? 'en' : 'ru', { numeric: 'auto' })
+  if (days <= 0) return rtf.format(0, 'day')
+  return rtf.format(-days, 'day')
 }

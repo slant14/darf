@@ -170,3 +170,22 @@ func KeyForMaster(videoID, ext string) string {
 func KeyForThumbnail(videoID string) string {
 	return fmt.Sprintf("videos/%s/thumbnail.jpg", videoID)
 }
+
+// KeyForRequestMaster is the equivalent for the reference video a club records
+// when asking for a custom exercise. Keeping requests under their own prefix
+// keeps them out of the published-video namespace.
+func KeyForRequestMaster(requestID, ext string) string {
+	if ext == "" {
+		ext = ".mp4"
+	}
+	return fmt.Sprintf("requests/%s/master%s", requestID, ext)
+}
+
+// thumbnailKeyFor derives the thumbnail key from a master key, so the worker
+// serves videos and training requests without knowing which is which.
+func thumbnailKeyFor(masterKey string) string {
+	if i := strings.LastIndex(masterKey, "/"); i >= 0 {
+		return masterKey[:i] + "/thumbnail.jpg"
+	}
+	return masterKey + ".thumbnail.jpg"
+}

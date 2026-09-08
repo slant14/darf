@@ -17,17 +17,20 @@ func NewService(repo *Repo) *Service { return &Service{repo: repo} }
 
 func (s *Service) Repo() *Repo { return s.repo }
 
-// Ingest appends a batch and recomputes every affected rollup cell.
+// Ingest appends a batch and recomputes every affected rollup cell, so a club
+// dashboard is correct the moment the app finishes syncing.
 func (s *Service) Ingest(ctx context.Context, b Batch) (int, error) {
-	accepted, affected, err := s.repo.InsertEvents(ctx, b)
+	accepted, videoDays, studentDays, err := s.repo.InsertEvents(ctx, b)
 	if err != nil {
 		return 0, err
 	}
-	for _, k := range affected {
-		if err := s.repo.RecomputeDay(ctx, k); err != nil {
+	for _, k := range videoDays {
+		if err := s.repo.RecomputeVideoDay(ctx, k); err != nil {
 			return accepted, err
 		}
-		if err := s.repo.RecomputeAudienceDay(ctx, k); err != nil {
+	}
+	for _, k := range studentDays {
+		if err := s.repo.RecomputeStudentDay(ctx, k); err != nil {
 			return accepted, err
 		}
 	}
@@ -36,8 +39,8 @@ func (s *Service) Ingest(ctx context.Context, b Batch) (int, error) {
 
 // Window is a resolved analytics time window with its comparison window.
 type Window struct {
-	From    time.Time
-	To      time.Time
+	From     time.Time
+	To       time.Time
 	PrevFrom time.Time
 	PrevTo   time.Time
 	HasPrev  bool

@@ -2,17 +2,22 @@ import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { api, setAccessToken, setAuthLostHandler, type SignupPayload } from '@/lib/api'
-import type { Instructor } from '@/types/api'
+import { DEFAULT_CLUB_COLORS } from '@/lib/tokens'
+import type { Club, User } from '@/types/api'
 
 interface AuthContextValue {
-  user: Instructor | null
+  user: User | null
+  /** The club the signed-in account belongs to; null for DARF staff. */
+  club: Club | null
+  /** The club's primary colour, used as the accent across charts and chips. */
+  accent: string
   /** True until the boot-time silent refresh settles, so routes don't flash. */
   initializing: boolean
-  login: (email: string, password: string) => Promise<Instructor>
-  signup: (payload: SignupPayload) => Promise<Instructor>
+  login: (email: string, password: string) => Promise<User>
+  signup: (payload: SignupPayload) => Promise<User>
   logout: () => Promise<void>
-  /** Replaces the cached user after a profile edit. */
-  setUser: (u: Instructor) => void
+  /** Replaces the cached user after a profile or club edit. */
+  setUser: (u: User) => void
   refreshUser: () => Promise<void>
 }
 
@@ -24,7 +29,7 @@ const AuthContext = React.createContext<AuthContextValue | null>(null)
  * refresh cookie, which is exchanged for a new access token on every boot.
  */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUserState] = React.useState<Instructor | null>(null)
+  const [user, setUserState] = React.useState<User | null>(null)
   const [initializing, setInitializing] = React.useState(true)
   const queryClient = useQueryClient()
 
@@ -61,9 +66,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (email: string, password: string) => {
       const res = await api.auth.login(email, password)
       setAccessToken(res.access_token)
-      setUserState(res.instructor)
+      setUserState(res.user)
       queryClient.clear()
-      return res.instructor
+      return res.user
     },
     [queryClient],
   )
@@ -72,9 +77,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (payload: SignupPayload) => {
       const res = await api.auth.signup(payload)
       setAccessToken(res.access_token)
-      setUserState(res.instructor)
+      setUserState(res.user)
       queryClient.clear()
-      return res.instructor
+      return res.user
     },
     [queryClient],
   )
@@ -98,9 +103,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
+  const club = user?.club ?? null
+  const accent = club?.primary_color ?? DEFAULT_CLUB_COLORS.primary
+
+  // The club's colours drive the portal's accent: charts, chips and the brand
+  // mark all read them from these variables rather than hard-coding a palette.
+  React.useEffect(() => {
+    const root = document.documentElement
+    root.style.setProperty('--club-primary', accent)
+    root.style.setProperty('--club-secondary', club?.secondary_color ?? DEFAULT_CLUB_COLORS.secondary)
+  }, [accent, club?.secondary_color])
+
   const value = React.useMemo<AuthContextValue>(
-    () => ({ user, initializing, login, signup, logout, setUser: setUserState, refreshUser }),
-    [user, initializing, login, signup, logout, refreshUser],
+    () => ({ user, club, accent, initializing, login, signup, logout, setUser: setUserState, refreshUser }),
+    [user, club, accent, initializing, login, signup, logout, refreshUser],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

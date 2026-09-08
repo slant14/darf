@@ -1,6 +1,6 @@
-// Package analytics owns event ingestion, the daily rollups, and all analytics
-// read queries. Reads hit the rollup tables (daily_video_stats,
-// daily_audience_stats), never the raw analytics_events.
+// Package analytics owns event ingestion, the daily rollups, and every
+// analytics read query. Reads hit the rollup tables (daily_video_stats,
+// student_video_stats) and never scan raw analytics_events.
 package analytics
 
 import (
@@ -9,14 +9,13 @@ import (
 	"github.com/darf/portal/internal/domain"
 )
 
-// Batch is a decoded ingestion batch (envelope + events). app_user_id and the
-// platform/language/country dimensions come from the envelope; per-event fields
-// carry the rest.
+// Batch is a decoded ingestion batch from the mobile app. StudentID and ClubID
+// are resolved at the API boundary from the app user id, so the rollups can
+// attribute training to the right club without a join at read time.
 type Batch struct {
 	AppUserID string
-	Platform  *domain.Platform
-	Language  *domain.Language
-	Country   *string
+	StudentID *string
+	ClubID    *string
 	Events    []BatchEvent
 }
 
@@ -34,6 +33,7 @@ type BatchEvent struct {
 // rawEvent is the projection read back from analytics_events for a recompute.
 type rawEvent struct {
 	AppUserID       string
+	StudentID       *string
 	Type            domain.EventType
 	PositionSeconds *int
 	WatchSeconds    *int
@@ -41,28 +41,24 @@ type rawEvent struct {
 	SessionID       *string
 }
 
-// DailyStats is the computed rollup for one (video, date).
+// DailyStats is the computed rollup for one (video, club, date).
 type DailyStats struct {
-	Impressions       int
-	Views             int
-	UniqueViewers     int
-	Completes         int
-	TotalWatchSeconds int64
-	Likes             int
-	Shares            int
-	FollowsGained     int
-	RatingsCount      int
-	RatingsSum        int
-	RatingsHist       [5]int  // counts of ratings 1..5
-	Retention         [10]int // viewers still present at each 10% decile
+	Starts         int
+	Completes      int
+	UniqueStudents int
+	WatchSeconds   int64
+	RatingsCount   int
+	RatingsSum     int
+	RatingsHist    [5]int  // counts of ratings 1..5
+	Retention      [10]int // students still watching at each 10% decile
 }
 
-// ComputeDailyStats derives a day's rollup from its raw events. It is pure and
-// deterministic so the rollup math can be unit-tested directly.
+// ComputeDailyStats derives a day's rollup for one video from its raw events.
+// It is pure and deterministic so the rollup maths can be unit-tested directly.
 //
-// Retention: for each viewing session (grouped by session_id, else app_user_id)
+// Retention: for each training session (grouped by session_id, else the student)
 // that contains a view_start, the furthest position reached maps to a decile;
-// the viewer is counted as "present" at that decile and every earlier one. Thus
+// the student counts as "present" at that decile and every earlier one. So
 // Retention[0] equals the number of started sessions (100% at 0%).
 func ComputeDailyStats(durationSeconds int, events []rawEvent) DailyStats {
 	var s DailyStats
@@ -75,7 +71,7 @@ func ComputeDailyStats(durationSeconds int, events []rawEvent) DailyStats {
 	}
 	sessions := make(map[string]*sessionState)
 	getSession := func(e rawEvent) *sessionState {
-		key := "u:" + e.AppUserID
+		key := "u:" + identity(e)
 		if e.SessionID != nil && *e.SessionID != "" {
 			key = "s:" + *e.SessionID
 		}
@@ -89,15 +85,13 @@ func ComputeDailyStats(durationSeconds int, events []rawEvent) DailyStats {
 
 	for _, e := range events {
 		switch e.Type {
-		case domain.EventImpression:
-			s.Impressions++
 		case domain.EventViewStart:
-			s.Views++
-			unique[e.AppUserID] = struct{}{}
+			s.Starts++
+			unique[identity(e)] = struct{}{}
 			getSession(e).started = true
 		case domain.EventProgress:
 			if e.WatchSeconds != nil {
-				s.TotalWatchSeconds += int64(*e.WatchSeconds)
+				s.WatchSeconds += int64(*e.WatchSeconds)
 			}
 			if e.PositionSeconds != nil {
 				ss := getSession(e)
@@ -108,21 +102,13 @@ func ComputeDailyStats(durationSeconds int, events []rawEvent) DailyStats {
 		case domain.EventViewComplete:
 			s.Completes++
 			if e.WatchSeconds != nil {
-				s.TotalWatchSeconds += int64(*e.WatchSeconds)
+				s.WatchSeconds += int64(*e.WatchSeconds)
 			}
 			ss := getSession(e)
 			ss.completed = true
 			if e.PositionSeconds != nil && *e.PositionSeconds > ss.maxPos {
 				ss.maxPos = *e.PositionSeconds
 			}
-		case domain.EventLike:
-			s.Likes++
-		case domain.EventUnlike:
-			s.Likes--
-		case domain.EventShare:
-			s.Shares++
-		case domain.EventFollow:
-			s.FollowsGained++
 		case domain.EventRating:
 			if e.Value != nil && *e.Value >= 1 && *e.Value <= 5 {
 				s.RatingsCount++
@@ -131,7 +117,7 @@ func ComputeDailyStats(durationSeconds int, events []rawEvent) DailyStats {
 			}
 		}
 	}
-	s.UniqueViewers = len(unique)
+	s.UniqueStudents = len(unique)
 
 	for _, ss := range sessions {
 		if !ss.started {
@@ -157,4 +143,13 @@ func ComputeDailyStats(durationSeconds int, events []rawEvent) DailyStats {
 		}
 	}
 	return s
+}
+
+// identity keys a person: the student when the device is linked to one, and the
+// raw app user id otherwise (an app installed but never activated).
+func identity(e rawEvent) string {
+	if e.StudentID != nil && *e.StudentID != "" {
+		return *e.StudentID
+	}
+	return e.AppUserID
 }

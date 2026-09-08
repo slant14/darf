@@ -28,7 +28,7 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 			httpx.WriteError(w, r, httpx.ErrUnauthorized("invalid or expired token"))
 			return
 		}
-		p := Principal{ID: claims.Subject, Role: claims.Role, Status: claims.Status}
+		p := Principal{ID: claims.Subject, ClubID: claims.ClubID, Role: claims.Role, Status: claims.Status}
 		next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), p)))
 	})
 }
@@ -50,18 +50,33 @@ func (m *Middleware) RequireActive(next http.Handler) http.Handler {
 	})
 }
 
-// RequireRole enforces a specific role (e.g. admin-only routes).
-func (m *Middleware) RequireRole(role domain.Role) func(http.Handler) http.Handler {
+// RequireRole enforces one of the given roles (e.g. admin-only routes, or
+// owner-only actions such as ordering codes).
+func (m *Middleware) RequireRole(roles ...domain.Role) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := MustPrincipal(r.Context())
-			if p.Role != role {
-				httpx.WriteError(w, r, httpx.ErrForbidden("insufficient permissions"))
-				return
+			for _, role := range roles {
+				if p.Role == role {
+					next.ServeHTTP(w, r)
+					return
+				}
 			}
-			next.ServeHTTP(w, r)
+			httpx.WriteError(w, r, httpx.ErrForbidden("insufficient permissions"))
 		})
 	}
+}
+
+// RequireClub rejects principals with no club (platform admins) on endpoints
+// that only make sense inside a club.
+func (m *Middleware) RequireClub(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if MustPrincipal(r.Context()).ClubID == "" {
+			httpx.WriteError(w, r, httpx.ErrForbidden("this endpoint belongs to a club account"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func bearerToken(r *http.Request) string {

@@ -2,18 +2,6 @@ package domain
 
 import "testing"
 
-func TestSportIsClosedToTwoDisciplines(t *testing.T) {
-	// The brief is explicit: soccer and boxing, no other sports ever.
-	if !SportSoccer.Valid() || !SportBoxing.Valid() {
-		t.Fatal("the two supported disciplines must validate")
-	}
-	for _, s := range []Sport{"tennis", "mma", "", "SOCCER"} {
-		if s.Valid() {
-			t.Errorf("Sport(%q) validated; the set must stay closed", s)
-		}
-	}
-}
-
 func TestSkillLevelOrdering(t *testing.T) {
 	levels := []SkillLevel{LevelNovice, LevelBeginner, LevelIntermediate, LevelAdvanced, LevelExpert}
 	for i, l := range levels {
@@ -26,6 +14,17 @@ func TestSkillLevelOrdering(t *testing.T) {
 	}
 	if SkillLevel("legendary").Valid() {
 		t.Error("an unknown level must not validate")
+	}
+}
+
+func TestBillingPlanIsClosed(t *testing.T) {
+	if !PlanMonthly.Valid() || !PlanYearly.Valid() {
+		t.Fatal("both subscription plans must validate")
+	}
+	for _, p := range []BillingPlan{"weekly", "", "MONTHLY", "lifetime"} {
+		if p.Valid() {
+			t.Errorf("BillingPlan(%q) validated; the set must stay closed", p)
+		}
 	}
 }
 
@@ -58,8 +57,8 @@ func TestValidateTagsAcceptsTheCanonicalSet(t *testing.T) {
 
 func TestValidateTagsRejectsUnknownTags(t *testing.T) {
 	// Tags are stored in Russian; the English label is a display concern and is
-	// not itself a valid stored value.
-	for _, tag := range []string{"Hands", "Кроссфит", "", "руки"} {
+	// not itself a valid stored value. Boxing vocabulary is gone for good.
+	for _, tag := range []string{"Passing", "Боксёрский мешок", "Кроссфит", "", "пас"} {
 		if err := ValidateTags([]string{tag}); err == nil {
 			t.Errorf("ValidateTags(%q) accepted a tag outside the canonical set", tag)
 		}
@@ -67,9 +66,6 @@ func TestValidateTagsRejectsUnknownTags(t *testing.T) {
 }
 
 func TestCanonicalTagsHaveEnglishLabels(t *testing.T) {
-	if len(CanonicalTags) != 14 {
-		t.Errorf("canonical tag count = %d, want the 14 listed in the brief", len(CanonicalTags))
-	}
 	for ru, en := range CanonicalTags {
 		if en == "" {
 			t.Errorf("tag %q has no English label", ru)
@@ -77,13 +73,24 @@ func TestCanonicalTagsHaveEnglishLabels(t *testing.T) {
 	}
 }
 
-func TestRoleAndStatusValidation(t *testing.T) {
-	if !RoleInstructor.Valid() || !RoleAdmin.Valid() {
-		t.Error("both roles must validate")
+func TestRoleSeparatesClubAccountsFromPlatformStaff(t *testing.T) {
+	for _, r := range []Role{RoleOwner, RoleStaff, RoleAdmin} {
+		if !r.Valid() {
+			t.Errorf("role %q should be valid", r)
+		}
 	}
-	if Role("superuser").Valid() {
-		t.Error("an unknown role must not validate")
+	if Role("instructor").Valid() {
+		t.Error("the retired instructor role must not validate")
 	}
+	if !RoleOwner.IsClub() || !RoleStaff.IsClub() {
+		t.Error("owner and staff belong to a club")
+	}
+	if RoleAdmin.IsClub() {
+		t.Error("platform admins must not be treated as club accounts")
+	}
+}
+
+func TestStatusValidation(t *testing.T) {
 	for _, s := range []Status{StatusPending, StatusActive, StatusSuspended} {
 		if !s.Valid() {
 			t.Errorf("status %q should be valid", s)
@@ -94,16 +101,49 @@ func TestRoleAndStatusValidation(t *testing.T) {
 	}
 }
 
-func TestEventTypeValidation(t *testing.T) {
-	for _, e := range []EventType{
-		EventImpression, EventViewStart, EventProgress, EventViewComplete,
-		EventLike, EventUnlike, EventFollow, EventShare, EventRating,
-	} {
+func TestCodeStatusLiveness(t *testing.T) {
+	for _, s := range []CodeStatus{CodeIssued, CodeActive, CodeRevoked, CodeReplaced} {
+		if !s.Valid() {
+			t.Errorf("code status %q should be valid", s)
+		}
+	}
+	if !CodeIssued.Live() || !CodeActive.Live() {
+		t.Error("issued and activated codes are still scannable")
+	}
+	if CodeRevoked.Live() || CodeReplaced.Live() {
+		t.Error("a retired code must never be scannable again")
+	}
+}
+
+func TestEventTypeIsLimitedToTrainingSignals(t *testing.T) {
+	for _, e := range []EventType{EventViewStart, EventProgress, EventViewComplete, EventRating} {
 		if !e.Valid() {
 			t.Errorf("event type %q should be valid", e)
 		}
 	}
-	if EventType("purchase").Valid() {
-		t.Error("an unknown event type must not validate")
+	// Social-feed events were dropped with the instructor product.
+	for _, e := range []EventType{"impression", "like", "share", "follow"} {
+		if EventType(e).Valid() {
+			t.Errorf("event type %q should no longer validate", e)
+		}
+	}
+}
+
+func TestRequestLifecycleValidation(t *testing.T) {
+	for _, s := range []RequestStatus{
+		RequestDraft, RequestSubmitted, RequestInReview, RequestQuoted,
+		RequestAccepted, RequestDeclined, RequestDelivered,
+	} {
+		if !s.Valid() {
+			t.Errorf("request status %q should be valid", s)
+		}
+	}
+	if RequestStatus("paid").Valid() {
+		t.Error("an unknown request status must not validate")
+	}
+	for _, c := range []Complexity{ComplexityStandard, ComplexityAdvanced, ComplexityExpert} {
+		if !c.Valid() {
+			t.Errorf("complexity %q should be valid", c)
+		}
 	}
 }

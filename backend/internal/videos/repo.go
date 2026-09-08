@@ -1,5 +1,8 @@
 // Package videos owns video persistence, the upload lifecycle, and processing
 // callbacks. It implements media.ProcessingStore.
+//
+// A video with a club_id belongs to that club and is seen only by its students;
+// a video without one is a general DARF training every club's students get.
 package videos
 
 import (
@@ -20,10 +23,9 @@ type Repo struct {
 
 func NewRepo(pool *pgxpool.Pool) *Repo { return &Repo{pool: pool} }
 
-const videoCols = `id, instructor_id, title_ru, title_en, description_ru, description_en,
-	sport, skill_level, tags, duration_seconds, points, is_free, storage_key,
-	playback_url, hls_url, thumbnail_url, status, rejection_reason, published_at,
-	created_at, updated_at`
+const videoCols = `id, club_id, trainer_id, title_ru, title_en, description_ru, description_en,
+	skill_level, tags, duration_seconds, points, storage_key, playback_url, thumbnail_url,
+	status, rejection_reason, published_at, created_at, updated_at`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -31,17 +33,15 @@ type scanner interface {
 
 func scanVideo(row scanner) (*domain.Video, error) {
 	var v domain.Video
-	var sport, level, status string
+	var level, status string
 	err := row.Scan(
-		&v.ID, &v.InstructorID, &v.TitleRU, &v.TitleEN, &v.DescriptionRU, &v.DescriptionEN,
-		&sport, &level, &v.Tags, &v.DurationSeconds, &v.Points, &v.IsFree, &v.StorageKey,
-		&v.PlaybackURL, &v.HLSURL, &v.ThumbnailURL, &status, &v.RejectionReason, &v.PublishedAt,
-		&v.CreatedAt, &v.UpdatedAt,
+		&v.ID, &v.ClubID, &v.TrainerID, &v.TitleRU, &v.TitleEN, &v.DescriptionRU, &v.DescriptionEN,
+		&level, &v.Tags, &v.DurationSeconds, &v.Points, &v.StorageKey, &v.PlaybackURL,
+		&v.ThumbnailURL, &status, &v.RejectionReason, &v.PublishedAt, &v.CreatedAt, &v.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
-	v.Sport = domain.Sport(sport)
 	v.SkillLevel = domain.SkillLevel(level)
 	v.Status = domain.VideoStatus(status)
 	return &v, nil
@@ -49,16 +49,15 @@ func scanVideo(row scanner) (*domain.Video, error) {
 
 // NewVideo carries the insertable metadata for a draft video.
 type NewVideo struct {
-	InstructorID  string
+	ClubID        *string // nil = general DARF library (admin only)
+	TrainerID     *string
 	TitleRU       string
 	TitleEN       *string
 	DescriptionRU *string
 	DescriptionEN *string
-	Sport         domain.Sport
 	SkillLevel    domain.SkillLevel
 	Tags          []string
 	Points        int
-	IsFree        bool
 }
 
 func (r *Repo) Create(ctx context.Context, n NewVideo) (*domain.Video, error) {
@@ -67,19 +66,18 @@ func (r *Repo) Create(ctx context.Context, n NewVideo) (*domain.Video, error) {
 	}
 	row := r.pool.QueryRow(ctx, `
 		INSERT INTO videos
-			(instructor_id, title_ru, title_en, description_ru, description_en,
-			 sport, skill_level, tags, points, is_free, status)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'draft')
+			(club_id, trainer_id, title_ru, title_en, description_ru, description_en,
+			 skill_level, tags, points, status)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft')
 		RETURNING `+videoCols,
-		n.InstructorID, n.TitleRU, n.TitleEN, n.DescriptionRU, n.DescriptionEN,
-		string(n.Sport), string(n.SkillLevel), n.Tags, n.Points, n.IsFree,
+		n.ClubID, n.TrainerID, n.TitleRU, n.TitleEN, n.DescriptionRU, n.DescriptionEN,
+		string(n.SkillLevel), n.Tags, n.Points,
 	)
 	return scanVideo(row)
 }
 
 func (r *Repo) GetByID(ctx context.Context, id string) (*domain.Video, error) {
-	row := r.pool.QueryRow(ctx, `SELECT `+videoCols+` FROM videos WHERE id = $1`, id)
-	v, err := scanVideo(row)
+	v, err := scanVideo(r.pool.QueryRow(ctx, `SELECT `+videoCols+` FROM videos WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -88,25 +86,28 @@ func (r *Repo) GetByID(ctx context.Context, id string) (*domain.Video, error) {
 
 // VideoUpdate is a partial metadata patch (nil = unchanged).
 type VideoUpdate struct {
+	TrainerID     *string
+	ClearTrainer  bool
 	TitleRU       *string
 	TitleEN       *string
 	DescriptionRU *string
 	DescriptionEN *string
-	Sport         *domain.Sport
 	SkillLevel    *domain.SkillLevel
 	Tags          *[]string
 	Points        *int
-	IsFree        *bool
 }
 
 func (r *Repo) Update(ctx context.Context, id string, up VideoUpdate) (*domain.Video, error) {
-	set := []string{}
-	args := []any{}
-	i := 1
+	set, args, i := []string{}, []any{}, 1
 	add := func(col string, val any) {
 		set = append(set, fmt.Sprintf("%s = $%d", col, i))
 		args = append(args, val)
 		i++
+	}
+	if up.ClearTrainer {
+		set = append(set, "trainer_id = NULL")
+	} else if up.TrainerID != nil {
+		add("trainer_id", *up.TrainerID)
 	}
 	if up.TitleRU != nil {
 		add("title_ru", *up.TitleRU)
@@ -119,9 +120,6 @@ func (r *Repo) Update(ctx context.Context, id string, up VideoUpdate) (*domain.V
 	}
 	if up.DescriptionEN != nil {
 		add("description_en", nilIfEmpty(up.DescriptionEN))
-	}
-	if up.Sport != nil {
-		add("sport", string(*up.Sport))
 	}
 	if up.SkillLevel != nil {
 		add("skill_level", string(*up.SkillLevel))
@@ -136,17 +134,13 @@ func (r *Repo) Update(ctx context.Context, id string, up VideoUpdate) (*domain.V
 	if up.Points != nil {
 		add("points", *up.Points)
 	}
-	if up.IsFree != nil {
-		add("is_free", *up.IsFree)
-	}
 	if len(set) == 0 {
 		return r.GetByID(ctx, id)
 	}
 	args = append(args, id)
 	q := fmt.Sprintf(`UPDATE videos SET %s WHERE id = $%d RETURNING %s`,
 		strings.Join(set, ", "), i, videoCols)
-	row := r.pool.QueryRow(ctx, q, args...)
-	v, err := scanVideo(row)
+	v, err := scanVideo(r.pool.QueryRow(ctx, q, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -181,9 +175,8 @@ func (r *Repo) BeginProcessing(ctx context.Context, id string) error {
 
 // SetThumbnail overrides the thumbnail URL (custom upload).
 func (r *Repo) SetThumbnail(ctx context.Context, id, url string) (*domain.Video, error) {
-	row := r.pool.QueryRow(ctx,
-		`UPDATE videos SET thumbnail_url = $1 WHERE id = $2 RETURNING `+videoCols, url, id)
-	v, err := scanVideo(row)
+	v, err := scanVideo(r.pool.QueryRow(ctx,
+		`UPDATE videos SET thumbnail_url = $1 WHERE id = $2 RETURNING `+videoCols, url, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
@@ -192,12 +185,11 @@ func (r *Repo) SetThumbnail(ctx context.Context, id, url string) (*domain.Video,
 
 // Publish transitions ready -> published and stamps published_at.
 func (r *Repo) Publish(ctx context.Context, id string) (*domain.Video, error) {
-	row := r.pool.QueryRow(ctx, `
+	v, err := scanVideo(r.pool.QueryRow(ctx, `
 		UPDATE videos
 		SET status = 'published', published_at = COALESCE(published_at, now())
 		WHERE id = $1 AND status = 'ready'
-		RETURNING `+videoCols, id)
-	v, err := scanVideo(row)
+		RETURNING `+videoCols, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrConflict // not found or not in 'ready'
 	}
@@ -206,16 +198,16 @@ func (r *Repo) Publish(ctx context.Context, id string) (*domain.Video, error) {
 
 // Archive transitions any non-archived video to 'archived'.
 func (r *Repo) Archive(ctx context.Context, id string) (*domain.Video, error) {
-	row := r.pool.QueryRow(ctx,
-		`UPDATE videos SET status = 'archived' WHERE id = $1 RETURNING `+videoCols, id)
-	v, err := scanVideo(row)
+	v, err := scanVideo(r.pool.QueryRow(ctx,
+		`UPDATE videos SET status = 'archived' WHERE id = $1 RETURNING `+videoCols, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}
 	return v, err
 }
 
-// Moderate applies an admin decision: approve (-> published) or reject.
+// Moderate applies a DARF decision on a club upload: approve (-> published) or
+// reject with a reason the club sees on the video.
 func (r *Repo) Moderate(ctx context.Context, id string, approve bool, reason string) (*domain.Video, error) {
 	var q string
 	var args []any
@@ -227,8 +219,7 @@ func (r *Repo) Moderate(ctx context.Context, id string, approve bool, reason str
 		q = `UPDATE videos SET status = 'rejected', rejection_reason = $2 WHERE id = $1 RETURNING ` + videoCols
 		args = []any{id, reason}
 	}
-	row := r.pool.QueryRow(ctx, q, args...)
-	v, err := scanVideo(row)
+	v, err := scanVideo(r.pool.QueryRow(ctx, q, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrNotFound
 	}

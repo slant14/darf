@@ -1,23 +1,31 @@
 import * as React from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
 import {
   BarChart3,
+  Dumbbell,
+  Building2,
   ChevronDown,
+  ClipboardList,
   Film,
+  Inbox,
   LayoutDashboard,
+  Library,
   LogOut,
+  Mail,
   Menu,
   Moon,
+  QrCode,
   ShieldCheck,
   Sun,
-  Upload,
+  Trophy,
   UserCircle,
   Users,
-  Video,
   X,
 } from 'lucide-react'
 
+import { api } from '@/lib/api'
 import { useAuth } from '@/auth/AuthContext'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -32,17 +40,23 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { VerifiedBadge } from '@/components/badges'
-import { bilingual } from '@/lib/format'
+import { PlanBadge, RoleBadge } from '@/components/badges'
 
 type NavKey =
   | 'nav.dashboard'
+  | 'nav.students'
+  | 'nav.leaderboard'
+  | 'nav.qrCodes'
   | 'nav.videos'
-  | 'nav.upload'
-  | 'nav.audience'
+  | 'nav.trainers'
+  | 'nav.requests'
+  | 'nav.mailbox'
+  | 'nav.club'
   | 'nav.profile'
-  | 'nav.adminInstructors'
+  | 'nav.adminClubs'
+  | 'nav.adminRequests'
   | 'nav.adminVideos'
+  | 'nav.adminOrders'
   | 'nav.adminOverview'
 
 interface NavItem {
@@ -50,33 +64,48 @@ interface NavItem {
   labelKey: NavKey
   icon: React.ComponentType<{ className?: string }>
   end?: boolean
+  /** Renders a count bubble (unread mail) next to the entry. */
+  badge?: number
 }
 
-const INSTRUCTOR_NAV: NavItem[] = [
+const CLUB_NAV: NavItem[] = [
   { to: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
-  // `end` on /videos so that /videos/new highlights Upload alone rather than
-  // lighting up both entries via prefix matching.
+  { to: '/students', labelKey: 'nav.students', icon: Users, end: true },
+  { to: '/leaderboard', labelKey: 'nav.leaderboard', icon: Trophy },
+  { to: '/qr-codes', labelKey: 'nav.qrCodes', icon: QrCode, end: true },
   { to: '/videos', labelKey: 'nav.videos', icon: Film, end: true },
-  { to: '/videos/new', labelKey: 'nav.upload', icon: Upload },
-  { to: '/audience', labelKey: 'nav.audience', icon: Users },
+  { to: '/trainers', labelKey: 'nav.trainers', icon: Dumbbell },
+  { to: '/training-requests', labelKey: 'nav.requests', icon: ClipboardList },
+  { to: '/mailbox', labelKey: 'nav.mailbox', icon: Mail },
+  { to: '/club', labelKey: 'nav.club', icon: Building2 },
   { to: '/profile', labelKey: 'nav.profile', icon: UserCircle },
 ]
 
 const ADMIN_NAV: NavItem[] = [
-  { to: '/admin/instructors', labelKey: 'nav.adminInstructors', icon: ShieldCheck },
-  { to: '/admin/videos', labelKey: 'nav.adminVideos', icon: Video },
+  { to: '/admin/clubs', labelKey: 'nav.adminClubs', icon: ShieldCheck },
+  { to: '/admin/requests', labelKey: 'nav.adminRequests', icon: Inbox },
+  { to: '/admin/videos', labelKey: 'nav.adminVideos', icon: Library },
+  { to: '/admin/orders', labelKey: 'nav.adminOrders', icon: QrCode },
   { to: '/admin/overview', labelKey: 'nav.adminOverview', icon: BarChart3 },
 ]
 
 function BrandMark() {
+  const { club } = useAuth()
   return (
     <div className="flex items-center gap-2.5">
-      <div className="brand-gradient flex h-8 w-8 items-center justify-center rounded-chip font-bold text-[#06210F]">
-        Д
+      <div
+        className="flex h-8 w-8 items-center justify-center rounded-chip text-sm font-bold text-white"
+        style={{
+          backgroundImage: `linear-gradient(135deg, var(--club-primary, #22E06B) 0%, var(--club-secondary, #10B457) 100%)`,
+        }}
+      >
+        {club ? club.name.trim().slice(0, 1).toUpperCase() : 'Д'}
       </div>
       <div className="leading-tight">
-        <p className="text-sm font-semibold tracking-tight">DARF</p>
-        <p className="text-[11px] text-muted-foreground">ДАРФ</p>
+        <p className="max-w-[10rem] truncate text-sm font-semibold tracking-tight">
+          {club?.name ?? 'DARF'}
+        </p>
+        <p className="text-[11px] text-muted-foreground">DARF</p>
       </div>
     </div>
   )
@@ -86,7 +115,7 @@ function NavSection({ items, onNavigate }: { items: NavItem[]; onNavigate?: () =
   const { t } = useTranslation()
   return (
     <nav className="space-y-1">
-      {items.map(({ to, labelKey, icon: Icon, end }) => (
+      {items.map(({ to, labelKey, icon: Icon, end, badge }) => (
         <NavLink
           key={to}
           to={to}
@@ -102,7 +131,12 @@ function NavSection({ items, onNavigate }: { items: NavItem[]; onNavigate?: () =
           }
         >
           <Icon className="h-4 w-4 shrink-0" />
-          <span className="truncate">{t(labelKey)}</span>
+          <span className="flex-1 truncate">{t(labelKey)}</span>
+          {badge ? (
+            <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground tabular">
+              {badge}
+            </span>
+          ) : null}
         </NavLink>
       ))}
     </nav>
@@ -136,32 +170,31 @@ function ThemeToggle() {
 }
 
 function UserMenu() {
-  const { user, logout } = useAuth()
-  const { t, i18n } = useTranslation()
+  const { user, club, accent, logout } = useAuth()
+  const { t } = useTranslation()
   if (!user) return null
-
-  const name = bilingual(user.name, i18n.language)
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button className="flex items-center gap-2 rounded-chip px-2 py-1.5 text-sm transition-colors hover:bg-secondary focus-ring">
-          <Avatar src={user.avatar_url} name={name} color={user.accent_color} size={28} />
-          <span className="hidden max-w-[10rem] truncate font-medium sm:block">{name}</span>
+          <Avatar name={user.name} color={accent} size={28} />
+          <span className="hidden max-w-[10rem] truncate font-medium sm:block">{user.name}</span>
           <ChevronDown className="hidden h-4 w-4 text-muted-foreground sm:block" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuLabel>{t('auth.signedInAs')}</DropdownMenuLabel>
         <div className="flex items-center gap-2 px-2 pb-2">
-          <Avatar src={user.avatar_url} name={name} color={user.accent_color} size={32} />
+          <Avatar name={user.name} color={accent} size={32} />
           <div className="min-w-0">
-            <p className="flex items-center gap-1.5 truncate text-sm font-medium">
-              {name}
-              <VerifiedBadge verified={user.verified} />
-            </p>
+            <p className="truncate text-sm font-medium">{user.name}</p>
             <p className="truncate text-xs text-muted-foreground">{user.email}</p>
           </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2">
+          <RoleBadge role={user.role} />
+          {club && <PlanBadge plan={club.plan} />}
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void logout()}>
@@ -176,17 +209,36 @@ function UserMenu() {
 function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
   const { user } = useAuth()
   const { t } = useTranslation()
+  const isClub = user?.role !== 'admin'
+
+  // The mailbox badge is the one number a club must not miss: it is where the
+  // answer to a training request lands.
+  const unread = useQuery({
+    queryKey: ['messages', 'unread'],
+    queryFn: () => api.messages.unreadCount(),
+    enabled: isClub,
+    refetchInterval: 60_000,
+  })
+
+  const items = CLUB_NAV.map((item) =>
+    item.to === '/mailbox' ? { ...item, badge: unread.data?.unread } : item,
+  )
+
   return (
-    <div className="flex h-full flex-col gap-6 p-4">
+    <div className="flex h-full flex-col gap-6 overflow-y-auto p-4">
       <BrandMark />
-      <NavSection items={INSTRUCTOR_NAV} onNavigate={onNavigate} />
+      {isClub && <NavSection items={items} onNavigate={onNavigate} />}
       {user?.role === 'admin' && (
         <div className="space-y-2">
-          <Separator />
           <p className="px-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             {t('nav.adminSection')}
           </p>
           <NavSection items={ADMIN_NAV} onNavigate={onNavigate} />
+          <Separator />
+          <NavSection
+            items={[{ to: '/profile', labelKey: 'nav.profile', icon: UserCircle }]}
+            onNavigate={onNavigate}
+          />
         </div>
       )}
       <div className="mt-auto px-3 text-[11px] text-muted-foreground">{t('common.portal')}</div>
@@ -205,7 +257,7 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen bg-background">
-      <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-border bg-card lg:block">
+      <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-border bg-card lg:block print:hidden">
         <SidebarBody />
       </aside>
 
@@ -228,8 +280,8 @@ export function AppShell() {
         </div>
       )}
 
-      <div className="lg:pl-60">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 backdrop-blur">
+      <div className="lg:pl-60 print:pl-0">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 backdrop-blur print:hidden">
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"

@@ -113,7 +113,7 @@ func (w *Worker) process(ctx context.Context, videoID string) {
 	if err := w.prober.Thumbnail(ctx, masterPath, thumbPath, at); err != nil {
 		log.Warn("thumbnail generation failed; continuing without one", "error", err)
 	} else {
-		thumbKey := KeyForThumbnail(videoID)
+		thumbKey := thumbnailKeyFor(key)
 		f, err := os.Open(thumbPath)
 		if err == nil {
 			if err := w.storage.Put(ctx, thumbKey, "image/jpeg", f); err != nil {

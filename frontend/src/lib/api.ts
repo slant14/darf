@@ -1,24 +1,49 @@
 import type {
+  AccountStatus,
+  ActivationCode,
+  AdminClub,
+  AdminOverviewResponse,
   AuthResponse,
-  Instructor,
-  Page,
-  Video,
+  BreakdownsResponse,
+  Club,
+  CodeStatus,
+  CodeWithQR,
+  CreateRequestPayload,
+  CreateStudentPayload,
   CreateVideoPayload,
-  UpdateVideoPayload,
-  UploadURLResponse,
-  ThumbnailURLResponse,
-  UpdateProfilePayload,
+  Credits,
+  LeaderboardResponse,
+  Message,
+  Order,
+  OrderStatus,
   OverviewResponse,
+  Page,
+  Pricing,
+  Quote,
+  RequestStatus,
+  SignupPayload,
+  SkillLevel,
+  Student,
+  StudentAnalyticsResponse,
+  StudentFilters,
+  StudentStatus,
+  ThumbnailURLResponse,
   TimeseriesResponse,
   TopVideosResponse,
-  AudienceResponse,
+  Trainer,
+  TrainersResponse,
+  TrainingRequest,
+  UpdateClubPayload,
+  UpdateStudentPayload,
+  UpdateVideoPayload,
+  UploadURLResponse,
+  User,
+  Video,
   VideoAnalyticsResponse,
-  Sport,
   VideoStatus,
-  SkillLevel,
-  AccountStatus,
-  Role,
 } from '@/types/api'
+
+export type { SignupPayload }
 
 export const API_URL: string =
   (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8080/api/v1'
@@ -160,14 +185,6 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 
 // ---- endpoints --------------------------------------------------------------
 
-export interface SignupPayload {
-  email: string
-  password: string
-  name_ru: string
-  name_en?: string | null
-  sport: Sport
-}
-
 export const api = {
   auth: {
     login: (email: string, password: string) =>
@@ -181,13 +198,13 @@ export const api = {
     /** Exchanges the httpOnly refresh cookie for a fresh access token. */
     refresh: () => refreshAccessToken(),
     logout: () => request<{ status: string }>('/auth/logout', { method: 'POST', noRetry: true }),
-    me: () => request<Instructor>('/auth/me'),
+    me: () => request<User>('/auth/me'),
   },
 
   profile: {
-    get: () => request<Instructor>('/me/profile'),
-    update: (payload: UpdateProfilePayload) =>
-      request<Instructor>('/me/profile', { method: 'PATCH', body: payload }),
+    get: () => request<User>('/me/profile'),
+    update: (payload: { name?: string }) =>
+      request<User>('/me/profile', { method: 'PATCH', body: payload }),
     changePassword: (current_password: string, new_password: string) =>
       request<{ status: string }>('/me/password', {
         method: 'POST',
@@ -195,11 +212,70 @@ export const api = {
       }),
   },
 
+  club: {
+    get: () => request<Club>('/club'),
+    update: (payload: UpdateClubPayload) =>
+      request<Club>('/club', { method: 'PATCH', body: payload }),
+    users: () => request<Page<User>>('/club/users'),
+  },
+
+  trainers: {
+    list: () => request<Page<Trainer>>('/trainers'),
+    create: (payload: { name: string; title?: string | null; avatar_url?: string | null }) =>
+      request<Trainer>('/trainers', { method: 'POST', body: payload }),
+    update: (id: string, payload: { name?: string; title?: string | null; avatar_url?: string | null }) =>
+      request<Trainer>(`/trainers/${id}`, { method: 'PATCH', body: payload }),
+    remove: (id: string) => request<void>(`/trainers/${id}`, { method: 'DELETE' }),
+  },
+
+  students: {
+    list: (params: {
+      status?: StudentStatus | ''
+      squad?: string
+      search?: string
+      cursor?: string
+      limit?: number
+    }) => request<Page<Student>>(`/students${qs(params)}`),
+    filters: () => request<StudentFilters>('/students/filters'),
+    get: (id: string) => request<Student>(`/students/${id}`),
+    create: (payload: CreateStudentPayload) =>
+      request<Student>('/students', { method: 'POST', body: payload }),
+    update: (id: string, payload: UpdateStudentPayload) =>
+      request<Student>(`/students/${id}`, { method: 'PATCH', body: payload }),
+    remove: (id: string) => request<void>(`/students/${id}`, { method: 'DELETE' }),
+    /** The student's live code, with the QR matrix ready to render or print. */
+    qr: (id: string) => request<CodeWithQR>(`/students/${id}/qr`),
+    issueQR: (id: string, reason: 'initial' | 'device_change' | 'lost' | 'other') =>
+      request<CodeWithQR>(`/students/${id}/qr`, { method: 'POST', body: { reason } }),
+  },
+
+  codes: {
+    list: (params: {
+      status?: CodeStatus | ''
+      student_id?: string
+      search?: string
+      cursor?: string
+      limit?: number
+    }) => request<Page<ActivationCode>>(`/qr-codes${qs(params)}`),
+    revoke: (id: string) =>
+      request<ActivationCode>(`/qr-codes/${id}/revoke`, { method: 'POST' }),
+    credits: () => request<Credits>('/qr-credits'),
+    pricing: () => request<Pricing>('/qr-pricing'),
+    quote: (quantity: number) => request<Quote>(`/qr-orders/quote${qs({ quantity })}`),
+    orders: (params: { status?: OrderStatus | ''; cursor?: string }) =>
+      request<Page<Order>>(`/qr-orders${qs(params)}`),
+    order: (quantity: number) =>
+      request<Order>('/qr-orders', { method: 'POST', body: { quantity } }),
+    pay: (id: string) => request<Order>(`/qr-orders/${id}/pay`, { method: 'POST' }),
+    cancelOrder: (id: string) => request<Order>(`/qr-orders/${id}/cancel`, { method: 'POST' }),
+  },
+
   videos: {
     listMine: (params: {
       status?: VideoStatus | ''
-      sport?: Sport | ''
       level?: SkillLevel | ''
+      trainer_id?: string
+      include_general?: boolean
       search?: string
       cursor?: string
       limit?: number
@@ -222,49 +298,107 @@ export const api = {
     archive: (id: string) => request<Video>(`/videos/${id}/archive`, { method: 'POST' }),
   },
 
+  requests: {
+    list: (params: { status?: RequestStatus | ''; cursor?: string }) =>
+      request<Page<TrainingRequest>>(`/training-requests${qs(params)}`),
+    get: (id: string) => request<TrainingRequest>(`/training-requests/${id}`),
+    create: (payload: CreateRequestPayload) =>
+      request<TrainingRequest>('/training-requests', { method: 'POST', body: payload }),
+    update: (id: string, payload: Partial<CreateRequestPayload>) =>
+      request<TrainingRequest>(`/training-requests/${id}`, { method: 'PATCH', body: payload }),
+    remove: (id: string) => request<void>(`/training-requests/${id}`, { method: 'DELETE' }),
+    uploadURL: (id: string, content_type: string) =>
+      request<UploadURLResponse>(`/training-requests/${id}/upload-url`, {
+        method: 'POST',
+        body: { content_type },
+      }),
+    complete: (id: string) =>
+      request<TrainingRequest>(`/training-requests/${id}/complete`, { method: 'POST' }),
+    submit: (id: string) =>
+      request<TrainingRequest>(`/training-requests/${id}/submit`, { method: 'POST' }),
+    accept: (id: string) =>
+      request<TrainingRequest>(`/training-requests/${id}/accept`, { method: 'POST' }),
+    decline: (id: string) =>
+      request<TrainingRequest>(`/training-requests/${id}/decline`, { method: 'POST' }),
+  },
+
+  messages: {
+    list: (params: { unread?: boolean; request_id?: string; cursor?: string; limit?: number }) =>
+      request<Page<Message>>(`/messages${qs(params)}`),
+    unreadCount: () => request<{ unread: number }>('/messages/unread-count'),
+    markRead: (id: string) => request<Message>(`/messages/${id}/read`, { method: 'POST' }),
+    reply: (payload: { request_id?: string | null; subject: string; body: string }) =>
+      request<Message>('/messages', { method: 'POST', body: payload }),
+  },
+
   analytics: {
-    overview: (params: { range?: string; instructor_id?: string }) =>
+    overview: (params: { range?: string; club_id?: string }) =>
       request<OverviewResponse>(`/analytics/overview${qs(params)}`),
-    timeseries: (params: {
+    timeseries: (params: { range?: string; metric?: string; interval?: string; club_id?: string }) =>
+      request<TimeseriesResponse>(`/analytics/timeseries${qs(params)}`),
+    leaderboard: (params: {
       range?: string
-      metric?: string
-      interval?: string
-      instructor_id?: string
-    }) => request<TimeseriesResponse>(`/analytics/timeseries${qs(params)}`),
-    topVideos: (params: { range?: string; sort?: string; limit?: number; instructor_id?: string }) =>
+      sort?: string
+      search?: string
+      include_inactive?: boolean
+      limit?: number
+    }) => request<LeaderboardResponse>(`/analytics/leaderboard${qs(params)}`),
+    topVideos: (params: { range?: string; sort?: string; limit?: number }) =>
       request<TopVideosResponse>(`/analytics/top-videos${qs(params)}`),
-    audience: (params: { range?: string; instructor_id?: string }) =>
-      request<AudienceResponse>(`/analytics/audience${qs(params)}`),
+    trainers: (params: { range?: string }) =>
+      request<TrainersResponse>(`/analytics/trainers${qs(params)}`),
+    breakdowns: (params: { range?: string }) =>
+      request<BreakdownsResponse>(`/analytics/breakdowns${qs(params)}`),
+    student: (id: string, params: { range?: string; interval?: string }) =>
+      request<StudentAnalyticsResponse>(`/analytics/students/${id}${qs(params)}`),
     video: (id: string, params: { range?: string; interval?: string }) =>
       request<VideoAnalyticsResponse>(`/analytics/videos/${id}${qs(params)}`),
   },
 
   admin: {
-    instructors: (params: { status?: AccountStatus | ''; role?: Role | ''; cursor?: string }) =>
-      request<Page<Instructor>>(`/admin/instructors${qs(params)}`),
-    approve: (id: string) =>
-      request<Instructor>(`/admin/instructors/${id}/approve`, { method: 'POST' }),
-    suspend: (id: string) =>
-      request<Instructor>(`/admin/instructors/${id}/suspend`, { method: 'POST' }),
-    updateInstructor: (
-      id: string,
-      payload: { verified?: boolean; role?: Role; name_ru?: string; name_en?: string | null },
-    ) => request<Instructor>(`/admin/instructors/${id}`, { method: 'PATCH', body: payload }),
+    clubs: (params: { status?: AccountStatus | ''; cursor?: string }) =>
+      request<Page<AdminClub>>(`/admin/clubs${qs(params)}`),
+    approveClub: (id: string) => request<Club>(`/admin/clubs/${id}/approve`, { method: 'POST' }),
+    suspendClub: (id: string) => request<Club>(`/admin/clubs/${id}/suspend`, { method: 'POST' }),
+    updateClub: (id: string, payload: UpdateClubPayload) =>
+      request<Club>(`/admin/clubs/${id}`, { method: 'PATCH', body: payload }),
+    messageClub: (id: string, payload: { subject: string; body: string }) =>
+      request<Message>(`/admin/clubs/${id}/messages`, { method: 'POST', body: payload }),
 
     videos: (params: {
-      instructor_id?: string
+      club_id?: string
+      general?: boolean
       status?: VideoStatus | ''
-      sport?: Sport | ''
       search?: string
       cursor?: string
     }) => request<Page<Video>>(`/admin/videos${qs(params)}`),
+    createLibraryVideo: (payload: CreateVideoPayload) =>
+      request<Video>('/admin/videos', { method: 'POST', body: { ...payload, general: true } }),
     moderate: (id: string, decision: 'approve' | 'reject', reason?: string) =>
       request<Video>(`/admin/videos/${id}/moderate`, {
         method: 'POST',
         body: { decision, reason: reason ?? '' },
       }),
-    overview: (params: { range?: string }) =>
-      request<OverviewResponse>(`/admin/analytics/overview${qs(params)}`),
+
+    requests: (params: { status?: RequestStatus | ''; open?: boolean; cursor?: string }) =>
+      request<Page<TrainingRequest>>(`/admin/training-requests${qs(params)}`),
+    request: (id: string) => request<TrainingRequest>(`/admin/training-requests/${id}`),
+    startReview: (id: string) =>
+      request<TrainingRequest>(`/admin/training-requests/${id}/review`, { method: 'POST' }),
+    quote: (id: string, payload: { complexity: string; price_cents: number; notes?: string }) =>
+      request<TrainingRequest>(`/admin/training-requests/${id}/quote`, {
+        method: 'POST',
+        body: payload,
+      }),
+    deliver: (id: string) =>
+      request<TrainingRequest>(`/admin/training-requests/${id}/deliver`, { method: 'POST' }),
+
+    orders: (params: { club_id?: string; status?: OrderStatus | ''; cursor?: string }) =>
+      request<Page<Order>>(`/admin/qr-orders${qs(params)}`),
+    payOrder: (id: string) => request<Order>(`/admin/qr-orders/${id}/pay`, { method: 'POST' }),
+
+    overview: (params: { range?: string; club_id?: string }) =>
+      request<AdminOverviewResponse>(`/admin/analytics/overview${qs(params)}`),
   },
 }
 

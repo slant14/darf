@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation } from '@tanstack/react-query'
@@ -8,31 +8,16 @@ import { Loader2 } from 'lucide-react'
 
 import { api } from '@/lib/api'
 import { useAuth } from '@/auth/AuthContext'
-import { bilingual } from '@/lib/format'
-import { SPORTS } from '@/lib/tokens'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input, Textarea } from '@/components/ui/input'
+import { Input } from '@/components/ui/input'
 import { Field } from '@/components/ui/label'
-import { SimpleSelect } from '@/components/ui/select'
 import { Avatar } from '@/components/ui/table'
 import { useToast } from '@/components/ui/toast'
 import { PageHeader, useErrorMessage } from '@/components/feedback'
-import { AccountStatusBadge, RoleBadge, SportBadge, VerifiedBadge } from '@/components/badges'
-import type { Sport } from '@/types/api'
+import { AccountStatusBadge, PlanBadge, RoleBadge } from '@/components/badges'
 
-const profileSchema = z.object({
-  name_ru: z.string().trim().min(1),
-  name_en: z.string().trim().optional(),
-  bio_ru: z.string().trim().optional(),
-  bio_en: z.string().trim().optional(),
-  avatar_url: z.string().trim().optional(),
-  accent_color: z
-    .string()
-    .trim()
-    .regex(/^#[0-9a-fA-F]{6}$/),
-  sport: z.enum(['soccer', 'boxing']),
-})
+const profileSchema = z.object({ name: z.string().trim().min(1) })
 type ProfileValues = z.infer<typeof profileSchema>
 
 const passwordSchema = z
@@ -45,8 +30,8 @@ const passwordSchema = z
 type PasswordValues = z.infer<typeof passwordSchema>
 
 export default function ProfilePage() {
-  const { t, i18n } = useTranslation()
-  const { user } = useAuth()
+  const { t } = useTranslation()
+  const { user, club, accent } = useAuth()
   const { toast } = useToast()
   const toMessage = useErrorMessage()
 
@@ -58,22 +43,15 @@ export default function ProfilePage() {
 
       <Card>
         <CardContent className="flex flex-wrap items-center gap-4 p-5">
-          <Avatar
-            src={user.avatar_url}
-            name={bilingual(user.name, i18n.language)}
-            color={user.accent_color}
-            size={56}
-          />
+          <Avatar name={user.name} color={accent} size={56} />
           <div className="min-w-0 flex-1 space-y-1.5">
-            <p className="flex flex-wrap items-center gap-2 text-lg font-semibold">
-              {bilingual(user.name, i18n.language)}
-              <VerifiedBadge verified={user.verified} />
-            </p>
+            <p className="text-lg font-semibold">{user.name}</p>
             <p className="text-sm text-muted-foreground">{user.email}</p>
             <div className="flex flex-wrap items-center gap-1.5">
-              <SportBadge sport={user.sport} />
               <RoleBadge role={user.role} />
               <AccountStatusBadge status={user.status} />
+              {club && <PlanBadge plan={club.plan} />}
+              {club && <span className="text-sm text-muted-foreground">{club.name}</span>}
             </div>
           </div>
         </CardContent>
@@ -93,44 +71,20 @@ export default function ProfilePage() {
 }
 
 function ProfileForm({ onSaved, onError }: { onSaved: () => void; onError: (err: unknown) => void }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { user, refreshUser } = useAuth()
 
   const {
     register,
-    control,
-    watch,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<ProfileValues>({
     resolver: zodResolver(profileSchema),
-    defaultValues: {
-      name_ru: user?.name.ru ?? '',
-      name_en: user?.name.en ?? '',
-      bio_ru: user?.bio.ru ?? '',
-      bio_en: user?.bio.en ?? '',
-      avatar_url: user?.avatar_url ?? '',
-      accent_color: user?.accent_color ?? '#22E06B',
-      sport: user?.sport ?? 'soccer',
-    },
+    defaultValues: { name: user?.name ?? '' },
   })
 
-  const accent = watch('accent_color')
-  const nameRu = watch('name_ru')
-
   const save = useMutation({
-    mutationFn: (values: ProfileValues) => {
-      const orNull = (s?: string) => (s && s.trim() ? s.trim() : null)
-      return api.profile.update({
-        name_ru: values.name_ru.trim(),
-        name_en: orNull(values.name_en),
-        bio_ru: orNull(values.bio_ru),
-        bio_en: orNull(values.bio_en),
-        avatar_url: orNull(values.avatar_url),
-        accent_color: values.accent_color,
-        sport: values.sport,
-      })
-    },
+    mutationFn: (values: ProfileValues) => api.profile.update({ name: values.name.trim() }),
     onSuccess: () => {
       void refreshUser()
       onSaved()
@@ -141,94 +95,29 @@ function ProfileForm({ onSaved, onError }: { onSaved: () => void; onError: (err:
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t('profile.publicName')}</CardTitle>
-        {/* The app renders a "Тренер" prefix over the bare stored name (spec §1). */}
-        <CardDescription>
-          {t('profile.coachPrefix', { name: `Тренер${nameRu || '…'}` })}
-        </CardDescription>
+        <CardTitle>{t('common.name')}</CardTitle>
+        <CardDescription>{t('profile.subtitle')}</CardDescription>
       </CardHeader>
       <CardContent>
         <form
           onSubmit={handleSubmit(async (values) => {
             await save.mutateAsync(values)
           })}
-          className="space-y-5"
+          className="flex flex-wrap items-end gap-3"
           noValidate
         >
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Field
-              label={t('auth.nameRu')}
-              htmlFor="name_ru"
-              error={errors.name_ru && t('auth.nameRequired')}
-            >
-              <Input id="name_ru" aria-invalid={Boolean(errors.name_ru)} {...register('name_ru')} />
-            </Field>
-            <Field label={t('auth.nameEn')} htmlFor="name_en" hint={t('common.optional')}>
-              <Input id="name_en" {...register('name_en')} />
-            </Field>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Field label={t('profile.bioRu')} htmlFor="bio_ru" hint={t('common.optional')}>
-              <Textarea id="bio_ru" rows={4} {...register('bio_ru')} />
-            </Field>
-            <Field label={t('profile.bioEn')} htmlFor="bio_en" hint={t('common.optional')}>
-              <Textarea id="bio_en" rows={4} {...register('bio_en')} />
-            </Field>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Field label={t('auth.sport')}>
-              <Controller
-                control={control}
-                name="sport"
-                render={({ field }) => (
-                  <SimpleSelect
-                    value={field.value}
-                    onValueChange={(v) => field.onChange(v as Sport)}
-                    ariaLabel={t('auth.sport')}
-                    options={SPORTS.map((s) => ({ value: s, label: t(`sports.${s}`) }))}
-                  />
-                )}
-              />
-            </Field>
-
-            <Field label={t('profile.avatarUrl')} htmlFor="avatar_url" hint={t('common.optional')}>
-              <Input id="avatar_url" placeholder="https://…" {...register('avatar_url')} />
-            </Field>
-
-            <Field
-              label={t('profile.accentColor')}
-              htmlFor="accent_color"
-              error={errors.accent_color && '#RRGGBB'}
-            >
-              <div className="flex items-center gap-2">
-                <Input
-                  id="accent_color"
-                  aria-invalid={Boolean(errors.accent_color)}
-                  {...register('accent_color')}
-                />
-                <span
-                  aria-hidden
-                  className="h-9 w-9 shrink-0 rounded-chip border border-border"
-                  style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(accent) ? accent : 'transparent' }}
-                />
-              </div>
-            </Field>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              {t('common.save')}
-            </Button>
-            <Avatar
-              src={watch('avatar_url') || null}
-              name={bilingual({ ru: nameRu, en: watch('name_en') ?? null }, i18n.language)}
-              color={accent}
-              size={36}
-            />
-          </div>
+          <Field
+            label={t('auth.yourName')}
+            htmlFor="name"
+            error={errors.name && t('auth.nameRequired')}
+            className="min-w-[240px] flex-1"
+          >
+            <Input id="name" aria-invalid={Boolean(errors.name)} {...register('name')} />
+          </Field>
+          <Button type="submit" disabled={isSubmitting}>
+            {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {t('common.save')}
+          </Button>
         </form>
       </CardContent>
     </Card>

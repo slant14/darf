@@ -50,7 +50,7 @@ func newAuthenticator() *Authenticator {
 
 func TestIssueAndParseAccess(t *testing.T) {
 	a := newAuthenticator()
-	token, err := a.IssueAccess("instructor-1", domain.RoleAdmin, domain.StatusActive)
+	token, err := a.IssueAccess("admin-1", "", domain.RoleAdmin, domain.StatusActive)
 	if err != nil {
 		t.Fatalf("IssueAccess: %v", err)
 	}
@@ -58,8 +58,8 @@ func TestIssueAndParseAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseAccess: %v", err)
 	}
-	if claims.Subject != "instructor-1" {
-		t.Errorf("subject = %q, want %q", claims.Subject, "instructor-1")
+	if claims.Subject != "admin-1" {
+		t.Errorf("subject = %q, want %q", claims.Subject, "admin-1")
 	}
 	if claims.Role != domain.RoleAdmin {
 		t.Errorf("role = %q, want %q", claims.Role, domain.RoleAdmin)
@@ -71,7 +71,7 @@ func TestIssueAndParseAccess(t *testing.T) {
 
 func TestAccessAndRefreshTokensAreNotInterchangeable(t *testing.T) {
 	a := newAuthenticator()
-	access, err := a.IssueAccess("u1", domain.RoleInstructor, domain.StatusActive)
+	access, err := a.IssueAccess("u1", "club-1", domain.RoleOwner, domain.StatusActive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestAccessAndRefreshTokensAreNotInterchangeable(t *testing.T) {
 
 func TestParseRejectsForeignSignature(t *testing.T) {
 	issuer := newAuthenticator()
-	token, err := issuer.IssueAccess("u1", domain.RoleInstructor, domain.StatusActive)
+	token, err := issuer.IssueAccess("u1", "club-1", domain.RoleOwner, domain.StatusActive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestParseRejectsForeignSignature(t *testing.T) {
 
 func TestParseRejectsExpiredToken(t *testing.T) {
 	expired := NewAuthenticator([]byte("test-secret-value"), -time.Minute, time.Hour)
-	token, err := expired.IssueAccess("u1", domain.RoleInstructor, domain.StatusActive)
+	token, err := expired.IssueAccess("u1", "club-1", domain.RoleOwner, domain.StatusActive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,5 +118,54 @@ func TestParseRejectsGarbage(t *testing.T) {
 		if _, err := a.ParseAccess(token); err == nil {
 			t.Errorf("ParseAccess(%q) accepted a malformed token", token)
 		}
+	}
+}
+
+func TestAccessTokenCarriesTheClub(t *testing.T) {
+	a := newAuthenticator()
+	token, err := a.IssueAccess("owner-1", "club-42", domain.RoleOwner, domain.StatusActive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := a.ParseAccess(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Club scoping rides on the token so middleware can authorise without a
+	// database round-trip on every request.
+	if claims.ClubID != "club-42" {
+		t.Errorf("club = %q, want %q", claims.ClubID, "club-42")
+	}
+	if claims.Role != domain.RoleOwner {
+		t.Errorf("role = %q, want owner", claims.Role)
+	}
+}
+
+func TestEffectiveStatusFoldsInTheClubStatus(t *testing.T) {
+	clubID := "club-1"
+	active := &domain.User{ID: "u1", ClubID: &clubID, Role: domain.RoleOwner, Status: domain.StatusActive}
+
+	suspendedClub := &domain.Club{ID: clubID, Status: domain.StatusSuspended}
+	if got := EffectiveStatus(active, suspendedClub); got != domain.StatusSuspended {
+		t.Errorf("an active owner of a suspended club = %q, want suspended", got)
+	}
+
+	pendingClub := &domain.Club{ID: clubID, Status: domain.StatusPending}
+	if got := EffectiveStatus(active, pendingClub); got != domain.StatusPending {
+		t.Errorf("an owner of a club awaiting approval = %q, want pending", got)
+	}
+
+	liveClub := &domain.Club{ID: clubID, Status: domain.StatusActive}
+	pendingUser := &domain.User{ID: "u2", ClubID: &clubID, Role: domain.RoleStaff, Status: domain.StatusPending}
+	if got := EffectiveStatus(pendingUser, liveClub); got != domain.StatusPending {
+		t.Errorf("a pending staff account in a live club = %q, want pending", got)
+	}
+	if got := EffectiveStatus(active, liveClub); got != domain.StatusActive {
+		t.Errorf("an active owner of a live club = %q, want active", got)
+	}
+
+	admin := &domain.User{ID: "a1", Role: domain.RoleAdmin, Status: domain.StatusActive}
+	if got := EffectiveStatus(admin, nil); got != domain.StatusActive {
+		t.Errorf("a platform admin belongs to no club, got %q", got)
 	}
 }

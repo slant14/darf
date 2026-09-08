@@ -67,8 +67,8 @@ func TestDecodeCursorEmptyMeansStartOfList(t *testing.T) {
 func TestDecodeCursorRejectsTamperedInput(t *testing.T) {
 	for _, s := range []string{
 		"!!!not-base64!!!",
-		"bm8tc2VwYXJhdG9y",             // valid base64, no "|" separator
-		"bm90LWEtdGltZXxzb21lLWlk",     // separator present, unparseable timestamp
+		"bm8tc2VwYXJhdG9y",         // valid base64, no "|" separator
+		"bm90LWEtdGltZXxzb21lLWlk", // separator present, unparseable timestamp
 	} {
 		if _, _, err := DecodeCursor(s); err == nil {
 			t.Errorf("DecodeCursor(%q) accepted a malformed cursor", s)

@@ -1,118 +1,82 @@
 import { useState } from 'react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
-import { BarChart3, Check, Film, Search, X } from 'lucide-react'
+import { Check, Film, Library, X } from 'lucide-react'
 
 import { api } from '@/lib/api'
 import { useDebounced } from '@/hooks/useDebounced'
 import { bilingual, clock, formatDate } from '@/lib/format'
-import { SPORTS } from '@/lib/tokens'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Textarea } from '@/components/ui/input'
 import { Field } from '@/components/ui/label'
 import { SimpleSelect } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/misc'
+import { Skeleton, Switch } from '@/components/ui/misc'
+import { Label } from '@/components/ui/label'
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/toast'
 import { EmptyState, ErrorState, PageHeader, useErrorMessage } from '@/components/feedback'
-import { LevelBadge, SportBadge, VideoStatusBadge } from '@/components/badges'
-import type { Sport, Video, VideoStatus } from '@/types/api'
+import { LevelBadge, SourceBadge, VideoStatusBadge } from '@/components/badges'
+import type { Video, VideoStatus } from '@/types/api'
 
-const STATUSES: VideoStatus[] = [
-  'draft',
-  'processing',
-  'ready',
-  'published',
-  'archived',
-  'rejected',
-  'failed',
-]
+const STATUSES: VideoStatus[] = ['ready', 'published', 'archived', 'rejected', 'draft', 'failed']
 
 export default function AdminVideosPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const [generalOnly, setGeneralOnly] = useState(false)
   const [status, setStatus] = useState<VideoStatus | ''>('')
-  const [sport, setSport] = useState<Sport | ''>('')
-  const [instructorId, setInstructorId] = useState('')
   const [searchInput, setSearchInput] = useState('')
   const search = useDebounced(searchInput)
 
-  // Populates the instructor filter; the roster is small enough for one page.
-  const instructors = useQuery({
-    queryKey: ['admin', 'instructors', 'filter'],
-    queryFn: () => api.admin.instructors({}),
-  })
-
   const query = useInfiniteQuery({
-    queryKey: ['admin', 'videos', { status, sport, instructorId, search }],
+    queryKey: ['admin', 'videos', { generalOnly, status, search }],
     queryFn: ({ pageParam }) =>
-      api.admin.videos({
-        status,
-        sport,
-        instructor_id: instructorId,
-        search,
-        cursor: pageParam,
-      }),
+      api.admin.videos({ general: generalOnly, status, search, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
 
   const rows = query.data?.pages.flatMap((p) => p.items) ?? []
-  const instructorName = new Map(
-    (instructors.data?.items ?? []).map((i) => [i.id, i.name.ru]),
-  )
 
   return (
     <>
-      <PageHeader title={t('admin.videosTitle')} description={t('admin.videosSubtitle')} />
+      <PageHeader
+        title={t('admin.videosTitle')}
+        description={t('admin.videosSubtitle')}
+        actions={
+          <div className="flex items-center gap-2 rounded-chip border border-border px-3 py-2">
+            <Switch id="general_only" checked={generalOnly} onCheckedChange={setGeneralOnly} />
+            <Label htmlFor="general_only" className="text-xs">
+              {t('videos.generalBadge')}
+            </Label>
+          </div>
+        }
+      />
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={t('videos.searchPlaceholder')}
-            className="pl-9"
-            aria-label={t('common.search')}
-          />
-        </div>
-        <SimpleSelect
-          className="w-[190px]"
-          ariaLabel={t('admin.scopeLabel')}
-          value={instructorId}
-          onValueChange={setInstructorId}
-          options={[
-            { value: '', label: t('admin.scopeAll') },
-            ...(instructors.data?.items ?? []).map((i) => ({ value: i.id, label: i.name.ru })),
-          ]}
+        <Input
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder={t('videos.searchPlaceholder')}
+          className="min-w-[200px] flex-1"
+          aria-label={t('common.search')}
         />
         <SimpleSelect
-          className="w-[170px]"
+          className="w-[190px]"
           ariaLabel={t('videos.filterStatus')}
           value={status}
           onValueChange={(v) => setStatus(v as VideoStatus | '')}
           options={[
             { value: '', label: `${t('videos.filterStatus')}: ${t('common.all')}` },
             ...STATUSES.map((s) => ({ value: s, label: t(`videoStatus.${s}`) })),
-          ]}
-        />
-        <SimpleSelect
-          className="w-[170px]"
-          ariaLabel={t('videos.filterSport')}
-          value={sport}
-          onValueChange={(v) => setSport(v as Sport | '')}
-          options={[
-            { value: '', label: `${t('videos.filterSport')}: ${t('common.all')}` },
-            ...SPORTS.map((s) => ({ value: s, label: t(`sports.${s}`) })),
           ]}
         />
       </div>
@@ -127,26 +91,23 @@ export default function AdminVideosPage() {
             ))}
           </div>
         ) : rows.length === 0 ? (
-          <EmptyState icon={<Film className="h-5 w-5" />} title={t('videos.empty')} />
+          <EmptyState icon={<Library className="h-5 w-5" />} title={t('common.noData')} />
         ) : (
           <Table>
             <THead>
               <TR>
-                <TH>{t('videos.title')}</TH>
-                <TH>{t('admin.instructor')}</TH>
+                <TH>{t('upload.titleRu')}</TH>
+                <TH>{t('videos.generalBadge')}</TH>
+                <TH>{t('upload.level')}</TH>
                 <TH>{t('common.status')}</TH>
-                <TH>{t('videos.duration')}</TH>
-                <TH>{t('videos.created')}</TH>
-                <TH className="text-right">{t('common.actions')}</TH>
+                <TH className="text-right">{t('videos.duration')}</TH>
+                <TH>{t('videos.published')}</TH>
+                <TH className="text-right">{t('admin.moderate')}</TH>
               </TR>
             </THead>
             <TBody>
               {rows.map((video) => (
-                <AdminVideoRow
-                  key={video.id}
-                  video={video}
-                  instructorName={instructorName.get(video.instructor_id) ?? '—'}
-                />
+                <VideoRow key={video.id} video={video} lang={i18n.language} />
               ))}
             </TBody>
           </Table>
@@ -168,21 +129,24 @@ export default function AdminVideosPage() {
   )
 }
 
-function AdminVideoRow({ video, instructorName }: { video: Video; instructorName: string }) {
-  const { t, i18n } = useTranslation()
+function VideoRow({ video, lang }: { video: Video; lang: string }) {
+  const { t } = useTranslation()
   const { toast } = useToast()
   const toMessage = useErrorMessage()
   const queryClient = useQueryClient()
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
-  const [reasonError, setReasonError] = useState(false)
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['admin', 'videos'] })
   const onError = (err: unknown) => toast({ title: toMessage(err), variant: 'error' })
 
-  const moderate = useMutation({
-    mutationFn: (input: { decision: 'approve' | 'reject'; reason?: string }) =>
-      api.admin.moderate(video.id, input.decision, input.reason),
+  const approve = useMutation({
+    mutationFn: () => api.admin.moderate(video.id, 'approve'),
+    onSuccess: invalidate,
+    onError,
+  })
+  const reject = useMutation({
+    mutationFn: () => api.admin.moderate(video.id, 'reject', reason),
     onSuccess: () => {
       setRejecting(false)
       setReason('')
@@ -196,81 +160,70 @@ function AdminVideoRow({ video, instructorName }: { video: Video; instructorName
       <TD>
         <div className="flex items-center gap-3">
           {video.thumbnail_url ? (
-            <img src={video.thumbnail_url} alt="" className="h-10 w-16 shrink-0 rounded-lg object-cover" />
+            <img
+              src={video.thumbnail_url}
+              alt=""
+              className="h-9 w-16 shrink-0 rounded-lg object-cover"
+              loading="lazy"
+            />
           ) : (
-            <div className="h-10 w-16 shrink-0 rounded-lg bg-muted" />
+            <div className="flex h-9 w-16 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <Film className="h-4 w-4" />
+            </div>
           )}
           <div className="min-w-0">
-            <p className="max-w-[22rem] truncate font-medium">
-              {bilingual(video.title, i18n.language)}
-            </p>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <SportBadge sport={video.sport} />
-              <LevelBadge level={video.skill_level} />
-            </div>
+            <p className="truncate font-medium">{bilingual(video.title, lang)}</p>
+            {video.trainer_name && (
+              <p className="truncate text-xs text-muted-foreground">{video.trainer_name}</p>
+            )}
           </div>
         </div>
       </TD>
-      <TD className="whitespace-nowrap text-sm">{instructorName}</TD>
+      <TD>
+        <SourceBadge isGeneral={video.is_general} />
+      </TD>
+      <TD>
+        <LevelBadge level={video.skill_level} />
+      </TD>
       <TD>
         <VideoStatusBadge status={video.status} />
-        {video.status === 'rejected' && video.rejection_reason && (
-          <p className="mt-1 max-w-[16rem] truncate text-xs text-destructive">
-            {video.rejection_reason}
-          </p>
-        )}
       </TD>
-      <TD className="whitespace-nowrap tabular">{clock(video.duration_seconds)}</TD>
-      <TD className="whitespace-nowrap text-sm text-muted-foreground">
-        {formatDate(video.created_at, i18n.language)}
+      <TD className="text-right tabular">{clock(video.duration_seconds)}</TD>
+      <TD className="text-xs text-muted-foreground">
+        {video.published_at ? formatDate(video.published_at, lang) : '—'}
       </TD>
-      <TD>
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" size="icon" asChild aria-label={t('videos.openAnalytics')}>
-            <Link to={`/videos/${video.id}/analytics`}>
-              <BarChart3 className="h-4 w-4" />
-            </Link>
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => moderate.mutate({ decision: 'approve' })}
-            disabled={moderate.isPending}
-          >
-            <Check className="h-4 w-4" />
-            {t('admin.approveVideo')}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-destructive hover:text-destructive"
-            onClick={() => setRejecting(true)}
-            disabled={moderate.isPending}
-          >
-            <X className="h-4 w-4" />
-            {t('admin.rejectVideo')}
-          </Button>
+      <TD className="text-right">
+        <div className="flex justify-end gap-2">
+          {video.status !== 'published' && (
+            <Button size="sm" variant="outline" onClick={() => approve.mutate()} disabled={approve.isPending}>
+              <Check className="h-4 w-4" />
+              {t('admin.approveVideo')}
+            </Button>
+          )}
+          {video.status !== 'rejected' && (
+            <Button size="sm" variant="ghost" onClick={() => setRejecting(true)}>
+              <X className="h-4 w-4" />
+              {t('admin.rejectVideo')}
+            </Button>
+          )}
         </div>
 
         <Dialog open={rejecting} onOpenChange={setRejecting}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>{t('admin.rejectVideo')}</DialogTitle>
+              <DialogDescription>{bilingual(video.title, lang)}</DialogDescription>
             </DialogHeader>
             <Field
               label={t('admin.rejectReason')}
               htmlFor={`reason-${video.id}`}
-              error={reasonError ? t('admin.rejectReasonRequired') : undefined}
+              error={reason.trim() ? undefined : t('admin.rejectReasonRequired')}
             >
               <Textarea
                 id={`reason-${video.id}`}
-                rows={3}
+                rows={4}
                 value={reason}
-                onChange={(e) => {
-                  setReason(e.target.value)
-                  setReasonError(false)
-                }}
-                aria-invalid={reasonError}
+                onChange={(e) => setReason(e.target.value)}
               />
             </Field>
             <DialogFooter>
@@ -279,15 +232,8 @@ function AdminVideoRow({ video, instructorName }: { video: Video; instructorName
               </Button>
               <Button
                 variant="destructive"
-                disabled={moderate.isPending}
-                onClick={() => {
-                  // The API rejects an empty reason with 422; catch it here first.
-                  if (!reason.trim()) {
-                    setReasonError(true)
-                    return
-                  }
-                  moderate.mutate({ decision: 'reject', reason: reason.trim() })
-                }}
+                onClick={() => reject.mutate()}
+                disabled={!reason.trim() || reject.isPending}
               >
                 {t('admin.rejectVideo')}
               </Button>

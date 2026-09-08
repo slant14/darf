@@ -1,33 +1,45 @@
-// Package app implements the mobile-facing contract (§6): a read-only content
-// feed and coach profiles, plus the analytics events ingestion sink. It is
+// Package app implements the mobile-facing contract: QR activation, the
+// training feed a student sees, and the analytics event sink. It is
 // authenticated with a static app API key; the Flutter app is NOT wired here.
 package app
 
 import (
+	"context"
 	"crypto/subtle"
+	"errors"
 	"net/http"
+	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/darf/portal/internal/analytics"
+	"github.com/darf/portal/internal/codes"
 	"github.com/darf/portal/internal/domain"
 	"github.com/darf/portal/internal/httpx"
-	"github.com/darf/portal/internal/instructors"
+	"github.com/darf/portal/internal/students"
 	"github.com/darf/portal/internal/videos"
 )
+
+// TrainerStore hydrates trainer names on club trainings.
+type TrainerStore interface {
+	TrainerNames(ctx context.Context, ids []string) (map[string]string, error)
+}
 
 // Handler serves the mobile contract endpoints.
 type Handler struct {
 	videos       *videos.Repo
-	instructors  *instructors.Repo
+	students     *students.Repo
+	codes        *codes.Service
+	trainers     TrainerStore
 	analytics    *analytics.Service
 	appKey       string
 	maxBatchSize int
 }
 
-func NewHandler(v *videos.Repo, i *instructors.Repo, a *analytics.Service, appKey string) *Handler {
-	return &Handler{videos: v, instructors: i, analytics: a, appKey: appKey, maxBatchSize: 500}
+func NewHandler(v *videos.Repo, s *students.Repo, c *codes.Service, t TrainerStore, a *analytics.Service, appKey string) *Handler {
+	return &Handler{
+		videos: v, students: s, codes: c, trainers: t, analytics: a,
+		appKey: appKey, maxBatchSize: 500,
+	}
 }
 
 // RequireAppKey guards the mobile contract with the static X-DARF-App-Key.
@@ -42,15 +54,71 @@ func (h *Handler) RequireAppKey(next http.Handler) http.Handler {
 	})
 }
 
-// ---- Content feed -----------------------------------------------------------
+// ---- activation -------------------------------------------------------------
 
+type activateRequest struct {
+	Code     string `json:"code"`
+	DeviceID string `json:"device_id"`
+}
+
+// Activate exchanges a scanned QR code for the student's app identity. The code
+// binds to this device: a new phone or SIM means a new code, which the club
+// issues from the portal.
+func (h *Handler) Activate(w http.ResponseWriter, r *http.Request) {
+	var req activateRequest
+	if err := httpx.DecodeJSON(w, r, &req, 0); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if strings.TrimSpace(req.Code) == "" || strings.TrimSpace(req.DeviceID) == "" {
+		httpx.WriteError(w, r, httpx.ErrValidation("code and device_id are required"))
+		return
+	}
+	act, err := h.codes.Activate(r.Context(), req.Code, req.DeviceID)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			httpx.WriteError(w, r, httpx.ErrNotFound("unknown activation code"))
+		case errors.Is(err, domain.ErrCodeUsed):
+			httpx.WriteError(w, r, httpx.ErrConflict("this code is already in use on another device — ask your club for a new one").
+				WithDetails(map[string]any{"reason": "device_mismatch"}))
+		case errors.Is(err, domain.ErrCodeNotUsable):
+			httpx.WriteError(w, r, httpx.ErrConflict("this code is no longer valid — ask your club for a new one").
+				WithDetails(map[string]any{"reason": "code_retired"}))
+		default:
+			httpx.WriteError(w, r, err)
+		}
+		return
+	}
+	httpx.JSON(w, r, http.StatusOK, map[string]any{
+		"app_user_id": act.AppUserID,
+		"student":     newStudentDTO(act.Student),
+		"club":        newClubDTO(act.Club),
+	})
+}
+
+// Me returns the signed-in student's profile for the app's header.
+func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
+	student, ok := h.resolveStudent(w, r, r.URL.Query().Get("app_user_id"))
+	if !ok {
+		return
+	}
+	httpx.JSON(w, r, http.StatusOK, map[string]any{"student": newStudentDTO(student)})
+}
+
+// ---- content feed -----------------------------------------------------------
+
+// Content returns the trainings a student may do: the DARF library plus their
+// own club's videos. Without an app_user_id only the general library is served.
 func (h *Handler) Content(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.LimitParam(r, 20, 100)
-	var sport domain.Sport
-	if v := r.URL.Query().Get("sport"); v != "" {
-		sport = domain.Sport(v)
-		if !sport.Valid() {
-			httpx.WriteError(w, r, httpx.ErrValidation("invalid sport"))
+	clubID := ""
+	if appUserID := r.URL.Query().Get("app_user_id"); appUserID != "" {
+		student, err := h.students.GetByAppUser(r.Context(), appUserID)
+		if err == nil {
+			clubID = student.ClubID
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			httpx.WriteError(w, r, err)
 			return
 		}
 	}
@@ -71,7 +139,7 @@ func (h *Handler) Content(w http.ResponseWriter, r *http.Request) {
 	if hasCur {
 		ct = &cur.CreatedAt
 	}
-	rows, err := h.videos.ListPublished(r.Context(), sport, level, ct, cur.ID, limit+1)
+	rows, err := h.videos.ListPublished(r.Context(), clubID, level, ct, cur.ID, limit+1)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -90,30 +158,43 @@ func (h *Handler) Content(w http.ResponseWriter, r *http.Request) {
 
 	ids := make([]string, 0, len(page))
 	for _, v := range page {
-		ids = append(ids, v.InstructorID)
+		if v.TrainerID != nil {
+			ids = append(ids, *v.TrainerID)
+		}
 	}
-	insMap, err := h.instructors.ListByIDs(r.Context(), ids)
+	names, err := h.trainers.TrainerNames(r.Context(), ids)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
 	items := make([]cardDTO, 0, len(page))
 	for _, v := range page {
-		items = append(items, newCardDTO(v, insMap[v.InstructorID]))
+		var name *string
+		if v.TrainerID != nil {
+			if n, ok := names[*v.TrainerID]; ok {
+				name = &n
+			}
+		}
+		items = append(items, newCardDTO(v, name))
 	}
 	httpx.JSON(w, r, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
-func (h *Handler) InstructorProfile(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	in, err := h.instructors.GetByID(r.Context(), id)
+// resolveStudent looks up the student behind an app user id, writing the error
+// response itself when there is none.
+func (h *Handler) resolveStudent(w http.ResponseWriter, r *http.Request, appUserID string) (*domain.Student, bool) {
+	if strings.TrimSpace(appUserID) == "" {
+		httpx.WriteError(w, r, httpx.ErrValidation("app_user_id is required"))
+		return nil, false
+	}
+	student, err := h.students.GetByAppUser(r.Context(), appUserID)
 	if err != nil {
-		httpx.WriteError(w, r, httpx.ErrNotFound("instructor not found"))
-		return
+		if errors.Is(err, domain.ErrNotFound) {
+			httpx.WriteError(w, r, httpx.ErrNotFound("this device is not activated"))
+			return nil, false
+		}
+		httpx.WriteError(w, r, err)
+		return nil, false
 	}
-	if in.Status != domain.StatusActive {
-		httpx.WriteError(w, r, httpx.ErrNotFound("instructor not found"))
-		return
-	}
-	httpx.JSON(w, r, http.StatusOK, newProfileDTO(in))
+	return student, true
 }

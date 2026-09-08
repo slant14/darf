@@ -11,16 +11,18 @@ import { KpiGrid } from '@/components/metrics'
 import { DualSeriesChart, RatingBars, RetentionChart } from '@/components/charts'
 import { RangePicker, useAnalyticsRange } from '@/components/RangePicker'
 import { CardSkeletonGrid, ChartSkeleton, ErrorState, PageHeader } from '@/components/feedback'
-import { AccessBadge, LevelBadge, SportBadge, TagList, VideoStatusBadge } from '@/components/badges'
+import { TitleWithHint } from '@/components/InfoHint'
+import { LevelBadge, SourceBadge, TagList, VideoStatusBadge } from '@/components/badges'
+import { useAuth } from '@/auth/AuthContext'
 import type { MetricKey } from '@/types/api'
 
-const PRIMARY_KPIS: MetricKey[] = ['views', 'watch_time', 'completion_rate', 'avg_watch_percent']
-const SECONDARY_KPIS: MetricKey[] = ['unique_viewers', 'avg_watch_time', 'avg_rating', 'ctr']
-const ENGAGEMENT_KPIS: MetricKey[] = ['likes', 'shares', 'followers_gained', 'impressions']
+const PRIMARY_KPIS: MetricKey[] = ['practices', 'active_students', 'training_time', 'completion_rate']
+const SECONDARY_KPIS: MetricKey[] = ['starts', 'avg_session_time', 'avg_rating', 'points']
 
 export default function VideoAnalyticsPage() {
   const { id = '' } = useParams()
   const { t, i18n } = useTranslation()
+  const { accent } = useAuth()
   const [range, setRange] = useAnalyticsRange()
 
   const videoQuery = useQuery({ queryKey: ['video', id], queryFn: () => api.videos.get(id) })
@@ -71,9 +73,11 @@ export default function VideoAnalyticsPage() {
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <VideoStatusBadge status={video.status} />
-                <SportBadge sport={video.sport} />
                 <LevelBadge level={video.skill_level} />
-                <AccessBadge isFree={video.is_free} />
+                <SourceBadge isGeneral={video.is_general} />
+                {video.trainer_name && (
+                  <span className="text-xs text-muted-foreground">{video.trainer_name}</span>
+                )}
               </div>
               <TagList tags={video.tags} />
               {video.description.ru && (
@@ -106,25 +110,31 @@ export default function VideoAnalyticsPage() {
         <CardSkeletonGrid />
       ) : (
         <div className="space-y-4">
-          <KpiGrid metrics={PRIMARY_KPIS} kpis={stats?.kpis} sparkline={stats?.views_timeseries} />
-          <KpiGrid metrics={SECONDARY_KPIS} kpis={stats?.kpis} />
-          <KpiGrid metrics={ENGAGEMENT_KPIS} kpis={stats?.kpis} />
+          <KpiGrid
+            metrics={PRIMARY_KPIS}
+            kpis={stats?.kpis}
+            sparkline={stats?.practices_timeseries}
+            accent={accent}
+          />
+          <KpiGrid metrics={SECONDARY_KPIS} kpis={stats?.kpis} accent={accent} />
         </div>
       )}
 
       <Card>
         <CardHeader>
-          <CardTitle>{t('videoAnalytics.retention')}</CardTitle>
+          <CardTitle>
+            <TitleWithHint title={t('videoAnalytics.retention')} hint={t('metricHints.retention')} />
+          </CardTitle>
           <CardDescription>
             {t('videoAnalytics.retentionHint')}
-            {stats && ` · ${t('videoAnalytics.retentionViews', { count: stats.retention_views })}`}
+            {stats && ` · ${t('videoAnalytics.retentionStarts', { count: stats.retention_starts })}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
           {statsQuery.isPending ? (
             <ChartSkeleton height={260} />
           ) : (
-            <RetentionChart points={stats?.retention ?? []} />
+            <RetentionChart points={stats?.retention ?? []} color={accent} />
           )}
         </CardContent>
       </Card>
@@ -132,17 +142,18 @@ export default function VideoAnalyticsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle>{t('videoAnalytics.viewsAndWatch')}</CardTitle>
+            <CardTitle>{t('videoAnalytics.practicesAndTime')}</CardTitle>
           </CardHeader>
           <CardContent>
             {statsQuery.isPending ? (
               <ChartSkeleton height={280} />
             ) : (
               <DualSeriesChart
-                primary={stats?.views_timeseries ?? []}
+                primary={stats?.practices_timeseries ?? []}
                 secondary={stats?.watch_timeseries ?? []}
-                primaryMetric="views"
-                secondaryMetric="watch_time"
+                primaryMetric="practices"
+                secondaryMetric="training_time"
+                color={accent}
               />
             )}
           </CardContent>

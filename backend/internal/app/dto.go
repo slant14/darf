@@ -1,6 +1,8 @@
 package app
 
-import "github.com/darf/portal/internal/domain"
+import (
+	"github.com/darf/portal/internal/domain"
+)
 
 // bilingual is the app-facing pair where EN falls back to RU when absent.
 type bilingual struct {
@@ -24,77 +26,74 @@ func blNullable(ru, en *string) bilingual {
 	return bl(r, en)
 }
 
-type cardInstructor struct {
-	ID          string       `json:"id"`
-	Name        bilingual    `json:"name"`
-	Sport       domain.Sport `json:"sport"`
-	AccentColor string       `json:"accent_color"`
-	Verified    bool         `json:"verified"`
+// clubDTO is the club identity the app themes itself with: a student sees their
+// own club's colours and crest inside DARF.
+type clubDTO struct {
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	PrimaryColor   string  `json:"primary_color"`
+	SecondaryColor string  `json:"secondary_color"`
+	LogoURL        *string `json:"logo_url"`
 }
 
+func newClubDTO(c *domain.Club) clubDTO {
+	return clubDTO{
+		ID:             c.ID,
+		Name:           c.Name,
+		PrimaryColor:   c.PrimaryColor,
+		SecondaryColor: c.SecondaryColor,
+		LogoURL:        c.LogoURL,
+	}
+}
+
+// studentDTO is what the app knows about its user: a name and a club. Nothing
+// else is collected, so nothing else can be returned.
+type studentDTO struct {
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Squad *string `json:"squad"`
+}
+
+func newStudentDTO(s *domain.Student) studentDTO {
+	return studentDTO{ID: s.ID, Name: s.Name, Squad: s.Squad}
+}
+
+// cardDTO is one training in the app's feed.
 type cardDTO struct {
 	ID              string            `json:"id"`
 	Title           bilingual         `json:"title"`
 	Description     bilingual         `json:"description"`
-	Sport           domain.Sport      `json:"sport"`
 	SkillLevel      domain.SkillLevel `json:"skill_level"`
 	Tags            []string          `json:"tags"`
 	DurationSeconds int               `json:"duration_seconds"`
 	Points          int               `json:"points"`
-	IsFree          bool              `json:"is_free"`
 	ThumbnailURL    *string           `json:"thumbnail_url"`
 	PlaybackURL     *string           `json:"playback_url"`
-	Instructor      cardInstructor    `json:"instructor"`
+	// Source separates the DARF library from the student's own club trainings.
+	Source      string  `json:"source"` // "general" | "club"
+	TrainerName *string `json:"trainer_name"`
 }
 
-func newCardDTO(v *domain.Video, in *domain.Instructor) cardDTO {
+func newCardDTO(v *domain.Video, trainerName *string) cardDTO {
 	tags := v.Tags
 	if tags == nil {
 		tags = []string{}
 	}
-	c := cardDTO{
+	source := "general"
+	if v.ClubID != nil {
+		source = "club"
+	}
+	return cardDTO{
 		ID:              v.ID,
 		Title:           bl(v.TitleRU, v.TitleEN),
 		Description:     blNullable(v.DescriptionRU, v.DescriptionEN),
-		Sport:           v.Sport,
 		SkillLevel:      v.SkillLevel,
 		Tags:            tags,
 		DurationSeconds: v.DurationSeconds,
 		Points:          v.Points,
-		IsFree:          v.IsFree,
 		ThumbnailURL:    v.ThumbnailURL,
 		PlaybackURL:     v.PlaybackURL,
-	}
-	if in != nil {
-		c.Instructor = cardInstructor{
-			ID:          in.ID,
-			Name:        bl(in.NameRU, in.NameEN),
-			Sport:       in.Sport,
-			AccentColor: in.AccentColor,
-			Verified:    in.Verified,
-		}
-	}
-	return c
-}
-
-type profileDTO struct {
-	ID          string       `json:"id"`
-	Name        bilingual    `json:"name"`
-	Sport       domain.Sport `json:"sport"`
-	Bio         bilingual    `json:"bio"`
-	AvatarURL   *string      `json:"avatar_url"`
-	AccentColor string       `json:"accent_color"`
-	Verified    bool         `json:"verified"`
-}
-
-func newProfileDTO(in *domain.Instructor) profileDTO {
-	return profileDTO{
-		ID:          in.ID,
-		Name:        bl(in.NameRU, in.NameEN),
-		Sport:       in.Sport,
-		Bio:         blNullable(in.BioRU, in.BioEN),
-		AvatarURL:   in.AvatarURL,
-		AccentColor: in.AccentColor,
-		Verified:    in.Verified,
+		Source:          source,
+		TrainerName:     trainerName,
 	}
 }

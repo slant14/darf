@@ -7,8 +7,9 @@ import "github.com/go-chi/chi/v5"
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Route("/app", func(r chi.Router) {
 		r.Use(h.RequireAppKey)
+		r.Post("/activate", h.Activate)
+		r.Get("/me", h.Me)
 		r.Get("/content", h.Content)
-		r.Get("/instructors/{id}", h.InstructorProfile)
 		r.Post("/events", h.Events)
 	})
 }

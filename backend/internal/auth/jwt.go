@@ -23,6 +23,7 @@ const (
 // suspension/approval takes effect within one access-token lifetime.
 type Claims struct {
 	Type   tokenType     `json:"typ"`
+	ClubID string        `json:"club,omitempty"`
 	Role   domain.Role   `json:"role,omitempty"`
 	Status domain.Status `json:"status,omitempty"`
 	jwt.RegisteredClaims
@@ -42,10 +43,11 @@ func NewAuthenticator(secret []byte, accessTTL, refreshTTL time.Duration) *Authe
 func (a *Authenticator) AccessTTL() time.Duration  { return a.accessTTL }
 func (a *Authenticator) RefreshTTL() time.Duration { return a.refreshTTL }
 
-func (a *Authenticator) IssueAccess(sub string, role domain.Role, status domain.Status) (string, error) {
+func (a *Authenticator) IssueAccess(sub, clubID string, role domain.Role, status domain.Status) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		Type:   tokenAccess,
+		ClubID: clubID,
 		Role:   role,
 		Status: status,
 		RegisteredClaims: jwt.RegisteredClaims{

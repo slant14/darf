@@ -9,11 +9,14 @@ export function AuthLayout({
   subtitle,
   children,
   footer,
+  wide,
 }: {
   title: string
   subtitle?: string
   children: ReactNode
   footer?: ReactNode
+  /** Club registration asks for more than a login does, so it gets more room. */
+  wide?: boolean
 }) {
   return (
     <div className="relative flex min-h-screen flex-col bg-background">
@@ -33,7 +36,7 @@ export function AuthLayout({
       </header>
 
       <main className="relative z-10 flex flex-1 items-center justify-center px-4 pb-16">
-        <div className="w-full max-w-md space-y-4">
+        <div className={wide ? 'w-full max-w-2xl space-y-4' : 'w-full max-w-md space-y-4'}>
           <div className="space-y-1 text-center">
             <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
             {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}

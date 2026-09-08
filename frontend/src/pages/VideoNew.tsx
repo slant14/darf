@@ -17,7 +17,7 @@ import {
   type VideoFormValues,
 } from '@/components/VideoDetailsForm'
 import { UploadPanel } from '@/components/UploadPanel'
-import { AccessBadge, LevelBadge, SportBadge, VideoStatusBadge } from '@/components/badges'
+import { LevelBadge, VideoStatusBadge } from '@/components/badges'
 
 type Step = 0 | 1 | 2
 
@@ -162,9 +162,7 @@ export default function VideoNewPage() {
                 <p className="font-medium">{video.title.ru}</p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <VideoStatusBadge status={video.status} />
-                  <SportBadge sport={video.sport} />
                   <LevelBadge level={video.skill_level} />
-                  <AccessBadge isFree={video.is_free} />
                 </div>
               </div>
             </div>

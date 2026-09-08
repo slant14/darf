@@ -1,4 +1,4 @@
-# DARF Instructor Portal — developer entrypoints.
+# DARF Club Platform — developer entrypoints.
 # The whole stack runs in Docker; you do not need Go/Node/ffmpeg on the host.
 
 COMPOSE ?= docker compose
@@ -40,16 +40,18 @@ build: ## Build all images
 migrate: ## Apply DB migrations (also runs automatically on API boot)
 	$(COMPOSE) run --rm --entrypoint /app/api backend -migrate-only
 
-seed: ## Seed accounts, 21 videos, and ~90 days of analytics
+seed: ## Seed staff, 3 clubs, rosters, codes, the library, ~90 days of training
 	$(COMPOSE) run --rm --entrypoint /app/seed backend
 
 test: test-backend test-frontend ## Run all tests
 
+# --build matters: without it `run` reuses a cached test image and silently
+# tests whatever source was current when that image was last built.
 test-backend: ## Run backend unit tests inside a disposable container
-	$(COMPOSE) -f docker-compose.yml -f docker-compose.test.yml run --rm backend-test
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.test.yml run --rm --build backend-test
 
 test-frontend: ## Typecheck the React portal inside a disposable container
-	$(COMPOSE) -f docker-compose.yml -f docker-compose.test.yml run --rm frontend-test
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.test.yml run --rm --build frontend-test
 
 # ---- Host-side helpers (require a local Go toolchain) -----------------------
 backend-run: ## Run the API on the host (needs local Go + reachable Postgres/MinIO)

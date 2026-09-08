@@ -74,11 +74,10 @@ export default function VideoEditPage() {
     title_en: video.title.en ?? '',
     description_ru: video.description.ru ?? '',
     description_en: video.description.en ?? '',
-    sport: video.sport,
     skill_level: video.skill_level,
     tags: video.tags,
     points: video.points,
-    is_free: video.is_free,
+    trainer_id: video.trainer_id ?? '',
   }
 
   return (

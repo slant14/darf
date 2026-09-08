@@ -103,7 +103,7 @@ export function TimeSeriesChart({
           <Tooltip
             {...tooltip}
             labelFormatter={(v) => formatDateShort(String(v), i18n.language)}
-            formatter={(v: number) => [formatMetric(metric, v), t(`metrics.${metric}` as 'metrics.views')]}
+            formatter={(v: number) => [formatMetric(metric, v), t(`metrics.${metric}` as 'metrics.practices')]}
           />
           <Area
             type="monotone"
@@ -124,12 +124,14 @@ export function DualSeriesChart({
   secondary,
   primaryMetric,
   secondaryMetric,
+  color = BRAND.green,
   height = 280,
 }: {
   primary: SeriesPoint[]
   secondary: SeriesPoint[]
   primaryMetric: string
   secondaryMetric: string
+  color?: string
   height?: number
 }) {
   const { i18n, t } = useTranslation()
@@ -178,15 +180,15 @@ export function DualSeriesChart({
             labelFormatter={(v) => formatDateShort(String(v), i18n.language)}
             formatter={(v: number, name) =>
               name === 'primary'
-                ? [formatMetric(primaryMetric, v), t(`metrics.${primaryMetric}` as 'metrics.views')]
-                : [formatMetric(secondaryMetric, v), t(`metrics.${secondaryMetric}` as 'metrics.views')]
+                ? [formatMetric(primaryMetric, v), t(`metrics.${primaryMetric}` as 'metrics.practices')]
+                : [formatMetric(secondaryMetric, v), t(`metrics.${secondaryMetric}` as 'metrics.practices')]
             }
           />
           <Line
             yAxisId="left"
             type="monotone"
             dataKey="primary"
-            stroke={BRAND.green}
+            stroke={color}
             strokeWidth={2}
             dot={false}
           />
@@ -207,7 +209,15 @@ export function DualSeriesChart({
 
 // ---- retention --------------------------------------------------------------
 
-export function RetentionChart({ points, height = 260 }: { points: RetentionPoint[]; height?: number }) {
+export function RetentionChart({
+  points,
+  color = BRAND.green,
+  height = 260,
+}: {
+  points: RetentionPoint[]
+  color?: string
+  height?: number
+}) {
   const { t } = useTranslation()
   const c = useChartTheme()
   const tooltip = useTooltipStyles()
@@ -221,8 +231,8 @@ export function RetentionChart({ points, height = 260 }: { points: RetentionPoin
         <AreaChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={BRAND.green} stopOpacity={0.4} />
-              <stop offset="100%" stopColor={BRAND.green} stopOpacity={0} />
+              <stop offset="0%" stopColor={color} stopOpacity={0.4} />
+              <stop offset="100%" stopColor={color} stopOpacity={0} />
             </linearGradient>
           </defs>
           <CartesianGrid stroke={c.grid} strokeDasharray="3 3" vertical={false} />
@@ -249,7 +259,7 @@ export function RetentionChart({ points, height = 260 }: { points: RetentionPoin
           <Area
             type="monotone"
             dataKey="retention"
-            stroke={BRAND.green}
+            stroke={color}
             strokeWidth={2}
             fill={`url(#${gradientId})`}
           />
@@ -270,7 +280,7 @@ export interface BreakdownDatum {
 /** Horizontal bars for ranked categorical breakdowns (countries, levels…). */
 export function BreakdownBars({
   data,
-  metric = 'views',
+  metric = 'practices',
   height,
 }: {
   data: BreakdownDatum[]
@@ -307,7 +317,7 @@ export function BreakdownBars({
           <Tooltip
             {...tooltip}
             cursor={{ fill: c.grid, opacity: 0.35 }}
-            formatter={(v: number) => [formatMetric(metric, v), t(`metrics.${metric}` as 'metrics.views')]}
+            formatter={(v: number) => [formatMetric(metric, v), t(`metrics.${metric}` as 'metrics.practices')]}
           />
           <Bar dataKey="value" radius={[0, 6, 6, 0]} maxBarSize={22}>
             {data.map((d, i) => (
@@ -323,7 +333,7 @@ export function BreakdownBars({
 /** Donut for two-to-four way splits (discipline, platform, language). */
 export function DonutBreakdown({
   data,
-  metric = 'views',
+  metric = 'practices',
   height = 240,
 }: {
   data: BreakdownDatum[]

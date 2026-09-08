@@ -1,6 +1,7 @@
 package videos
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -22,16 +23,24 @@ type UploadLimits struct {
 	AllowedMIME []string
 }
 
-// Handler serves instructor video CRUD and the upload lifecycle.
-type Handler struct {
-	repo    *Repo
-	storage *media.Storage
-	worker  *media.Worker
-	limits  UploadLimits
+// TrainerStore lets the handler validate trainer attribution and hydrate
+// trainer names without importing the clubs package's concrete repo.
+type TrainerStore interface {
+	GetTrainer(ctx context.Context, id string) (*domain.Trainer, error)
+	TrainerNames(ctx context.Context, ids []string) (map[string]string, error)
 }
 
-func NewHandler(repo *Repo, storage *media.Storage, worker *media.Worker, limits UploadLimits) *Handler {
-	return &Handler{repo: repo, storage: storage, worker: worker, limits: limits}
+// Handler serves club video CRUD and the upload lifecycle.
+type Handler struct {
+	repo     *Repo
+	trainers TrainerStore
+	storage  *media.Storage
+	worker   *media.Worker
+	limits   UploadLimits
+}
+
+func NewHandler(repo *Repo, trainers TrainerStore, storage *media.Storage, worker *media.Worker, limits UploadLimits) *Handler {
+	return &Handler{repo: repo, trainers: trainers, storage: storage, worker: worker, limits: limits}
 }
 
 var mimeExt = map[string]string{
@@ -42,14 +51,31 @@ var mimeExt = map[string]string{
 
 // ---- List / detail ----------------------------------------------------------
 
+// ListMine lists the club's own uploads. ?include_general=true adds the DARF
+// library, which is how a club browses everything its students can see.
 func (h *Handler) ListMine(w http.ResponseWriter, r *http.Request) {
 	p := auth.MustPrincipal(r.Context())
-	h.list(w, r, p.ID)
+	f := ListFilter{
+		ClubID:         p.ClubID,
+		IncludeGeneral: r.URL.Query().Get("include_general") == "true",
+		TrainerID:      r.URL.Query().Get("trainer_id"),
+	}
+	h.list(w, r, f)
 }
 
-func (h *Handler) list(w http.ResponseWriter, r *http.Request, instructorID string) {
+// AdminList lists every club's videos, or just the DARF library with
+// ?general=true.
+func (h *Handler) AdminList(w http.ResponseWriter, r *http.Request) {
+	f := ListFilter{
+		ClubID:      r.URL.Query().Get("club_id"),
+		GeneralOnly: r.URL.Query().Get("general") == "true",
+	}
+	h.list(w, r, f)
+}
+
+func (h *Handler) list(w http.ResponseWriter, r *http.Request, f ListFilter) {
 	limit := httpx.LimitParam(r, 20, 100)
-	f := ListFilter{InstructorID: instructorID, Search: r.URL.Query().Get("search")}
+	f.Search = r.URL.Query().Get("search")
 	if v := r.URL.Query().Get("status"); v != "" {
 		st := domain.VideoStatus(v)
 		if !st.Valid() {
@@ -57,14 +83,6 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, instructorID stri
 			return
 		}
 		f.Status = st
-	}
-	if v := r.URL.Query().Get("sport"); v != "" {
-		s := domain.Sport(v)
-		if !s.Valid() {
-			httpx.WriteError(w, r, httpx.ErrValidation("invalid sport filter"))
-			return
-		}
-		f.Sport = s
 	}
 	if v := r.URL.Query().Get("level"); v != "" {
 		l := domain.SkillLevel(v)
@@ -88,17 +106,49 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, instructorID stri
 		httpx.WriteError(w, r, err)
 		return
 	}
-	items := make([]view.VideoDTO, 0, limit)
+
+	page := rows
 	var next *string
-	for idx, v := range rows {
-		if idx == limit {
-			c := httpx.Cursor{CreatedAt: rows[idx-1].CreatedAt, ID: rows[idx-1].ID}.Encode()
-			next = &c
-			break
-		}
-		items = append(items, view.NewVideoDTO(v))
+	if len(rows) > limit {
+		c := httpx.Cursor{CreatedAt: rows[limit-1].CreatedAt, ID: rows[limit-1].ID}.Encode()
+		next = &c
+		page = rows[:limit]
+	}
+	items, err := h.hydrate(r.Context(), page)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
 	}
 	httpx.JSON(w, r, http.StatusOK, view.Page[view.VideoDTO]{Items: items, NextCursor: next})
+}
+
+// hydrate attaches trainer names to a page of videos in one extra query.
+func (h *Handler) hydrate(ctx context.Context, rows []*domain.Video) ([]view.VideoDTO, error) {
+	ids := make([]string, 0, len(rows))
+	for _, v := range rows {
+		if v.TrainerID != nil {
+			ids = append(ids, *v.TrainerID)
+		}
+	}
+	names, err := h.trainers.TrainerNames(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]view.VideoDTO, 0, len(rows))
+	for _, v := range rows {
+		out = append(out, view.NewVideoDTO(v, trainerName(names, v.TrainerID)))
+	}
+	return out, nil
+}
+
+func trainerName(names map[string]string, id *string) *string {
+	if id == nil {
+		return nil
+	}
+	if n, ok := names[*id]; ok {
+		return &n
+	}
+	return nil
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
@@ -106,15 +156,19 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	httpx.JSON(w, r, http.StatusOK, view.NewVideoDTO(v))
+	h.writeVideo(w, r, http.StatusOK, v)
 }
 
-// ---- Admin ------------------------------------------------------------------
-
-// AdminList lists all videos (optionally filtered by ?instructor_id=).
-func (h *Handler) AdminList(w http.ResponseWriter, r *http.Request) {
-	h.list(w, r, r.URL.Query().Get("instructor_id"))
+func (h *Handler) writeVideo(w http.ResponseWriter, r *http.Request, status int, v *domain.Video) {
+	items, err := h.hydrate(r.Context(), []*domain.Video{v})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.JSON(w, r, status, items[0])
 }
+
+// ---- Moderation -------------------------------------------------------------
 
 type moderateRequest struct {
 	Decision string `json:"decision"` // approve | reject
@@ -135,7 +189,7 @@ func (h *Handler) Moderate(w http.ResponseWriter, r *http.Request) {
 			writeRepoErr(w, r, err)
 			return
 		}
-		httpx.JSON(w, r, http.StatusOK, view.NewVideoDTO(v))
+		h.writeVideo(w, r, http.StatusOK, v)
 	case "reject":
 		if strings.TrimSpace(req.Reason) == "" {
 			httpx.WriteError(w, r, httpx.ErrValidation("reason is required to reject"))
@@ -146,7 +200,7 @@ func (h *Handler) Moderate(w http.ResponseWriter, r *http.Request) {
 			writeRepoErr(w, r, err)
 			return
 		}
-		httpx.JSON(w, r, http.StatusOK, view.NewVideoDTO(v))
+		h.writeVideo(w, r, http.StatusOK, v)
 	default:
 		httpx.WriteError(w, r, httpx.ErrValidation("decision must be 'approve' or 'reject'"))
 	}
@@ -155,15 +209,16 @@ func (h *Handler) Moderate(w http.ResponseWriter, r *http.Request) {
 // ---- Create / update --------------------------------------------------------
 
 type createRequest struct {
+	TrainerID     *string  `json:"trainer_id"`
 	TitleRU       string   `json:"title_ru"`
 	TitleEN       *string  `json:"title_en"`
 	DescriptionRU *string  `json:"description_ru"`
 	DescriptionEN *string  `json:"description_en"`
-	Sport         string   `json:"sport"`
 	SkillLevel    string   `json:"skill_level"`
 	Tags          []string `json:"tags"`
 	Points        int      `json:"points"`
-	IsFree        bool     `json:"is_free"`
+	// General marks a DARF library video; admins only.
+	General bool `json:"general"`
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -175,11 +230,6 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.TitleRU) == "" {
 		httpx.WriteError(w, r, httpx.ErrValidation("title_ru is required"))
-		return
-	}
-	sport := domain.Sport(req.Sport)
-	if !sport.Valid() {
-		httpx.WriteError(w, r, httpx.ErrValidation("sport must be 'soccer' or 'boxing'"))
 		return
 	}
 	level := domain.SkillLevel(req.SkillLevel)
@@ -195,28 +245,49 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.ErrValidation("points must be non-negative"))
 		return
 	}
-	v, err := h.repo.Create(r.Context(), NewVideo{
-		InstructorID: p.ID, TitleRU: req.TitleRU, TitleEN: req.TitleEN,
+
+	n := NewVideo{
+		TitleRU: req.TitleRU, TitleEN: req.TitleEN,
 		DescriptionRU: req.DescriptionRU, DescriptionEN: req.DescriptionEN,
-		Sport: sport, SkillLevel: level, Tags: req.Tags, Points: req.Points, IsFree: req.IsFree,
-	})
+		SkillLevel: level, Tags: req.Tags, Points: req.Points,
+	}
+	switch {
+	case req.General:
+		if !p.IsAdmin() {
+			httpx.WriteError(w, r, httpx.ErrForbidden("only DARF staff publish general trainings"))
+			return
+		}
+	case p.ClubID != "":
+		club := p.ClubID
+		n.ClubID = &club
+	default:
+		httpx.WriteError(w, r, httpx.ErrValidation("set general=true to add a DARF library training"))
+		return
+	}
+	if req.TrainerID != nil {
+		if !h.trainerBelongs(w, r, *req.TrainerID) {
+			return
+		}
+		n.TrainerID = req.TrainerID
+	}
+
+	v, err := h.repo.Create(r.Context(), n)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.JSON(w, r, http.StatusCreated, view.NewVideoDTO(v))
+	h.writeVideo(w, r, http.StatusCreated, v)
 }
 
 type updateRequest struct {
+	TrainerID     *string   `json:"trainer_id"`
 	TitleRU       *string   `json:"title_ru"`
 	TitleEN       *string   `json:"title_en"`
 	DescriptionRU *string   `json:"description_ru"`
 	DescriptionEN *string   `json:"description_en"`
-	Sport         *string   `json:"sport"`
 	SkillLevel    *string   `json:"skill_level"`
 	Tags          *[]string `json:"tags"`
 	Points        *int      `json:"points"`
-	IsFree        *bool     `json:"is_free"`
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
@@ -232,19 +303,21 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	up := VideoUpdate{
 		TitleRU: req.TitleRU, TitleEN: req.TitleEN,
 		DescriptionRU: req.DescriptionRU, DescriptionEN: req.DescriptionEN,
-		Tags: req.Tags, Points: req.Points, IsFree: req.IsFree,
+		Tags: req.Tags, Points: req.Points,
 	}
 	if req.TitleRU != nil && strings.TrimSpace(*req.TitleRU) == "" {
 		httpx.WriteError(w, r, httpx.ErrValidation("title_ru cannot be empty"))
 		return
 	}
-	if req.Sport != nil {
-		s := domain.Sport(*req.Sport)
-		if !s.Valid() {
-			httpx.WriteError(w, r, httpx.ErrValidation("sport must be 'soccer' or 'boxing'"))
-			return
+	if req.TrainerID != nil {
+		if strings.TrimSpace(*req.TrainerID) == "" {
+			up.ClearTrainer = true
+		} else {
+			if !h.trainerBelongs(w, r, *req.TrainerID) {
+				return
+			}
+			up.TrainerID = req.TrainerID
 		}
-		up.Sport = &s
 	}
 	if req.SkillLevel != nil {
 		l := domain.SkillLevel(*req.SkillLevel)
@@ -269,7 +342,22 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		writeRepoErr(w, r, err)
 		return
 	}
-	httpx.JSON(w, r, http.StatusOK, view.NewVideoDTO(updated))
+	h.writeVideo(w, r, http.StatusOK, updated)
+}
+
+// trainerBelongs rejects attributing a video to another club's trainer.
+func (h *Handler) trainerBelongs(w http.ResponseWriter, r *http.Request, trainerID string) bool {
+	p := auth.MustPrincipal(r.Context())
+	t, err := h.trainers.GetTrainer(r.Context(), trainerID)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.ErrValidation("unknown trainer"))
+		return false
+	}
+	if t.ClubID != p.ClubID && !p.IsAdmin() {
+		httpx.WriteError(w, r, httpx.ErrValidation("unknown trainer"))
+		return false
+	}
+	return true
 }
 
 // ---- Upload lifecycle -------------------------------------------------------
@@ -344,8 +432,12 @@ func (h *Handler) Complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.worker.Enqueue(v.ID)
-	updated, _ := h.repo.GetByID(r.Context(), v.ID)
-	httpx.JSON(w, r, http.StatusAccepted, view.NewVideoDTO(updated))
+	updated, err := h.repo.GetByID(r.Context(), v.ID)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	h.writeVideo(w, r, http.StatusAccepted, updated)
 }
 
 type thumbnailURLResponse struct {
@@ -395,7 +487,7 @@ func (h *Handler) Publish(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.JSON(w, r, http.StatusOK, view.NewVideoDTO(published))
+	h.writeVideo(w, r, http.StatusOK, published)
 }
 
 func (h *Handler) Archive(w http.ResponseWriter, r *http.Request) {
@@ -408,7 +500,7 @@ func (h *Handler) Archive(w http.ResponseWriter, r *http.Request) {
 		writeRepoErr(w, r, err)
 		return
 	}
-	httpx.JSON(w, r, http.StatusOK, view.NewVideoDTO(archived))
+	h.writeVideo(w, r, http.StatusOK, archived)
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
@@ -427,8 +519,9 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, r, http.StatusNoContent, nil)
 }
 
-// loadOwned fetches the video from the URL and enforces ownership (admins pass).
-// Non-owners get 404 to avoid leaking existence.
+// loadOwned fetches the video from the URL and enforces club ownership (admins
+// pass, and may also edit the general library). Non-owners get 404 so the API
+// never confirms that another club's video exists.
 func (h *Handler) loadOwned(w http.ResponseWriter, r *http.Request) (*domain.Video, error) {
 	id := chi.URLParam(r, "id")
 	v, err := h.repo.GetByID(r.Context(), id)
@@ -437,7 +530,8 @@ func (h *Handler) loadOwned(w http.ResponseWriter, r *http.Request) (*domain.Vid
 		return nil, err
 	}
 	p := auth.MustPrincipal(r.Context())
-	if v.InstructorID != p.ID && !p.IsAdmin() {
+	owned := v.ClubID != nil && *v.ClubID == p.ClubID
+	if !owned && !p.IsAdmin() {
 		err := httpx.ErrNotFound("video not found")
 		httpx.WriteError(w, r, err)
 		return nil, err

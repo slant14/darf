@@ -25,10 +25,22 @@ func NewHandler(svc *Service, a *Authenticator, opts Options) *Handler {
 }
 
 type authResponse struct {
-	AccessToken string             `json:"access_token"`
-	TokenType   string             `json:"token_type"`
-	ExpiresIn   int                `json:"expires_in"`
-	Instructor  view.InstructorDTO `json:"instructor"`
+	AccessToken string       `json:"access_token"`
+	TokenType   string       `json:"token_type"`
+	ExpiresIn   int          `json:"expires_in"`
+	User        view.UserDTO `json:"user"`
+}
+
+// userDTO assembles the account plus its club, with the club's status folded
+// into the account status so a suspended club is visible to the portal.
+func userDTO(u *domain.User, c *domain.Club) view.UserDTO {
+	dto := view.NewUserDTO(u, true)
+	dto.Status = EffectiveStatus(u, c)
+	if c != nil {
+		club := view.NewClubDTO(c)
+		dto.Club = &club
+	}
+	return dto
 }
 
 func (h *Handler) writeAuth(w http.ResponseWriter, r *http.Request, status int, pair *TokenPair) {
@@ -37,16 +49,19 @@ func (h *Handler) writeAuth(w http.ResponseWriter, r *http.Request, status int, 
 		AccessToken: pair.Access,
 		TokenType:   "Bearer",
 		ExpiresIn:   int(h.auth.AccessTTL().Seconds()),
-		Instructor:  view.NewInstructorDTO(pair.Instructor, true),
+		User:        userDTO(pair.User, pair.Club),
 	})
 }
 
 type signupRequest struct {
-	Email    string       `json:"email"`
-	Password string       `json:"password"`
-	NameRU   string       `json:"name_ru"`
-	NameEN   *string      `json:"name_en"`
-	Sport    domain.Sport `json:"sport"`
+	ClubName       string `json:"club_name"`
+	City           string `json:"city"`
+	Plan           string `json:"plan"`
+	PrimaryColor   string `json:"primary_color"`
+	SecondaryColor string `json:"secondary_color"`
+	Name           string `json:"name"`
+	Email          string `json:"email"`
+	Password       string `json:"password"`
 }
 
 func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
@@ -56,8 +71,14 @@ func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pair, err := h.svc.Signup(r.Context(), SignupInput{
-		Email: req.Email, Password: req.Password,
-		NameRU: req.NameRU, NameEN: req.NameEN, Sport: req.Sport,
+		ClubName:       req.ClubName,
+		City:           req.City,
+		Plan:           domain.BillingPlan(req.Plan),
+		PrimaryColor:   req.PrimaryColor,
+		SecondaryColor: req.SecondaryColor,
+		Name:           req.Name,
+		Email:          req.Email,
+		Password:       req.Password,
 	})
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -105,10 +126,11 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, r, http.StatusOK, map[string]string{"status": "logged_out"})
 }
 
-// Me returns the current identity with fresh role/status from the store.
+// Me returns the current identity, with the club re-read from the store so a
+// colour change or an approval shows up on the next poll.
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	p := MustPrincipal(r.Context())
-	inst, err := h.svc.store.GetByID(r.Context(), p.ID)
+	user, err := h.svc.store.GetUserByID(r.Context(), p.ID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			httpx.WriteError(w, r, httpx.ErrUnauthorized("account no longer exists"))
@@ -117,7 +139,12 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.JSON(w, r, http.StatusOK, view.NewInstructorDTO(inst, true))
+	club, err := h.svc.clubOf(r.Context(), user)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.JSON(w, r, http.StatusOK, userDTO(user, club))
 }
 
 func (h *Handler) setRefreshCookie(w http.ResponseWriter, token string) {

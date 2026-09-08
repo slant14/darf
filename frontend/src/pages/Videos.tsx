@@ -1,28 +1,19 @@
 import { useState } from 'react'
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import {
-  Archive,
-  BarChart3,
-  Film,
-  MoreVertical,
-  Pencil,
-  Plus,
-  Search,
-  Send,
-  Trash2,
-} from 'lucide-react'
+import { Archive, BarChart3, Film, MoreVertical, Pencil, Plus, Search, Send, Trash2 } from 'lucide-react'
 
 import { api } from '@/lib/api'
 import { useDebounced } from '@/hooks/useDebounced'
 import { bilingual, clock, formatDate } from '@/lib/format'
-import { SKILL_LEVELS, SPORTS } from '@/lib/tokens'
+import { SKILL_LEVELS } from '@/lib/tokens'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { SimpleSelect } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/misc'
+import { Skeleton, Switch } from '@/components/ui/misc'
+import { Label } from '@/components/ui/label'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,8 +31,8 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/toast'
 import { EmptyState, ErrorState, PageHeader, useErrorMessage } from '@/components/feedback'
-import { AccessBadge, LevelBadge, SportBadge, TagList, VideoStatusBadge } from '@/components/badges'
-import type { SkillLevel, Sport, Video, VideoStatus } from '@/types/api'
+import { LevelBadge, SourceBadge, TagList, VideoStatusBadge } from '@/components/badges'
+import type { SkillLevel, Video, VideoStatus } from '@/types/api'
 
 const STATUSES: VideoStatus[] = [
   'draft',
@@ -57,21 +48,32 @@ const STATUSES: VideoStatus[] = [
 export default function VideosPage() {
   const { t } = useTranslation()
   const [status, setStatus] = useState<VideoStatus | ''>('')
-  const [sport, setSport] = useState<Sport | ''>('')
   const [level, setLevel] = useState<SkillLevel | ''>('')
+  const [trainerID, setTrainerID] = useState('')
+  const [includeGeneral, setIncludeGeneral] = useState(false)
   const [searchInput, setSearchInput] = useState('')
   const search = useDebounced(searchInput)
 
+  const trainers = useQuery({ queryKey: ['trainers'], queryFn: () => api.trainers.list() })
+
   const query = useInfiniteQuery({
-    queryKey: ['videos', 'mine', { status, sport, level, search }],
+    queryKey: ['videos', 'mine', { status, level, trainerID, includeGeneral, search }],
     queryFn: ({ pageParam }) =>
-      api.videos.listMine({ status, sport, level, search, cursor: pageParam, limit: 20 }),
+      api.videos.listMine({
+        status,
+        level,
+        trainer_id: trainerID,
+        include_general: includeGeneral,
+        search,
+        cursor: pageParam,
+        limit: 20,
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
 
   const videos = query.data?.pages.flatMap((p) => p.items) ?? []
-  const filtersActive = Boolean(status || sport || level || search)
+  const filtersActive = Boolean(status || level || trainerID || search)
 
   return (
     <>
@@ -111,16 +113,6 @@ export default function VideosPage() {
         />
         <SimpleSelect
           className="w-[170px]"
-          ariaLabel={t('videos.filterSport')}
-          value={sport}
-          onValueChange={(v) => setSport(v as Sport | '')}
-          options={[
-            { value: '', label: `${t('videos.filterSport')}: ${t('common.all')}` },
-            ...SPORTS.map((s) => ({ value: s, label: t(`sports.${s}`) })),
-          ]}
-        />
-        <SimpleSelect
-          className="w-[170px]"
           ariaLabel={t('videos.filterLevel')}
           value={level}
           onValueChange={(v) => setLevel(v as SkillLevel | '')}
@@ -129,6 +121,22 @@ export default function VideosPage() {
             ...SKILL_LEVELS.map((l) => ({ value: l, label: t(`levels.${l}`) })),
           ]}
         />
+        <SimpleSelect
+          className="w-[190px]"
+          ariaLabel={t('videos.filterTrainer')}
+          value={trainerID}
+          onValueChange={setTrainerID}
+          options={[
+            { value: '', label: `${t('videos.filterTrainer')}: ${t('common.all')}` },
+            ...(trainers.data?.items ?? []).map((tr) => ({ value: tr.id, label: tr.name })),
+          ]}
+        />
+        <div className="flex items-center gap-2 rounded-chip border border-border px-3 py-2">
+          <Switch id="include_general" checked={includeGeneral} onCheckedChange={setIncludeGeneral} />
+          <Label htmlFor="include_general" className="text-xs">
+            {t('videos.includeGeneral')}
+          </Label>
+        </div>
       </div>
 
       {query.isError ? (
@@ -152,8 +160,8 @@ export default function VideosPage() {
                   size="sm"
                   onClick={() => {
                     setStatus('')
-                    setSport('')
                     setLevel('')
+                    setTrainerID('')
                     setSearchInput('')
                   }}
                 >
@@ -205,19 +213,10 @@ function VideoCard({ video }: { video: Video }) {
     void queryClient.invalidateQueries({ queryKey: ['videos'] })
     void queryClient.invalidateQueries({ queryKey: ['analytics'] })
   }
-
   const onError = (err: unknown) => toast({ title: toMessage(err), variant: 'error' })
 
-  const publish = useMutation({
-    mutationFn: () => api.videos.publish(video.id),
-    onSuccess: invalidate,
-    onError,
-  })
-  const archive = useMutation({
-    mutationFn: () => api.videos.archive(video.id),
-    onSuccess: invalidate,
-    onError,
-  })
+  const publish = useMutation({ mutationFn: () => api.videos.publish(video.id), onSuccess: invalidate, onError })
+  const archive = useMutation({ mutationFn: () => api.videos.archive(video.id), onSuccess: invalidate, onError })
   const remove = useMutation({
     mutationFn: () => api.videos.remove(video.id),
     onSuccess: () => {
@@ -229,6 +228,8 @@ function VideoCard({ video }: { video: Video }) {
 
   const title = bilingual(video.title, i18n.language)
   const busy = publish.isPending || archive.isPending || remove.isPending
+  // The DARF library is read-only for a club: it belongs to the platform.
+  const editable = !video.is_general
 
   return (
     <Card className="flex flex-col overflow-hidden">
@@ -242,6 +243,7 @@ function VideoCard({ video }: { video: Video }) {
         )}
         <div className="absolute left-2 top-2 flex flex-wrap gap-1.5">
           <VideoStatusBadge status={video.status} />
+          <SourceBadge isGeneral={video.is_general} />
         </div>
         {video.duration_seconds > 0 && (
           <span className="absolute bottom-2 right-2 rounded-lg bg-black/70 px-1.5 py-0.5 text-xs font-medium tabular text-white">
@@ -266,43 +268,50 @@ function VideoCard({ video }: { video: Video }) {
                   {t('videos.openAnalytics')}
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to={`/videos/${video.id}/edit`}>
-                  <Pencil className="h-4 w-4" />
-                  {t('common.edit')}
-                </Link>
-              </DropdownMenuItem>
-              {video.status === 'ready' && (
+              {editable && (
+                <DropdownMenuItem asChild>
+                  <Link to={`/videos/${video.id}/edit`}>
+                    <Pencil className="h-4 w-4" />
+                    {t('common.edit')}
+                  </Link>
+                </DropdownMenuItem>
+              )}
+              {editable && video.status === 'ready' && (
                 <DropdownMenuItem onSelect={() => publish.mutate()}>
                   <Send className="h-4 w-4" />
                   {t('videos.publish')}
                 </DropdownMenuItem>
               )}
-              {video.status === 'published' && (
+              {editable && video.status === 'published' && (
                 <DropdownMenuItem onSelect={() => archive.mutate()}>
                   <Archive className="h-4 w-4" />
                   {t('videos.archive')}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onSelect={(e) => {
-                  e.preventDefault()
-                  setConfirmDelete(true)
-                }}
-              >
-                <Trash2 className="h-4 w-4" />
-                {t('common.delete')}
-              </DropdownMenuItem>
+              {editable && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onSelect={(e) => {
+                      e.preventDefault()
+                      setConfirmDelete(true)
+                    }}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    {t('common.delete')}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <SportBadge sport={video.sport} />
           <LevelBadge level={video.skill_level} />
-          <AccessBadge isFree={video.is_free} />
+          {video.trainer_name && (
+            <span className="text-xs text-muted-foreground">{video.trainer_name}</span>
+          )}
         </div>
 
         <TagList tags={video.tags} max={3} />

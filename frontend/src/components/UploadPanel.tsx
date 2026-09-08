@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/misc'
 import { useToast } from '@/components/ui/toast'
 import { useErrorMessage } from '@/components/feedback'
-import type { Video } from '@/types/api'
+import type { UploadURLResponse, Video, VideoStatus } from '@/types/api'
 
 // Mirrors ALLOWED_MIME_TYPES / MAX_UPLOAD_BYTES on the API so the browser can
 // reject an impossible file before spending an upload on it.
@@ -29,12 +29,31 @@ function contentTypeOf(file: File): string | null {
   return ACCEPTED[ext] ?? null
 }
 
-export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted: () => void }) {
+/**
+ * The upload step, shared by club videos and the reference video attached to a
+ * special-training request: both presign, PUT straight to storage, then tell the
+ * API the object landed.
+ */
+export function MediaUploadPanel({
+  status,
+  durationSeconds,
+  requestUploadURL,
+  completeUpload,
+  onCompleted,
+  thumbnail,
+}: {
+  status: VideoStatus
+  durationSeconds: number
+  requestUploadURL: (contentType: string) => Promise<UploadURLResponse>
+  completeUpload: () => Promise<unknown>
+  onCompleted: () => void
+  /** Optional custom-thumbnail slot; only club videos have one. */
+  thumbnail?: React.ReactNode
+}) {
   const { t } = useTranslation()
   const { toast } = useToast()
   const toMessage = useErrorMessage()
   const inputRef = useRef<HTMLInputElement>(null)
-  const thumbRef = useRef<HTMLInputElement>(null)
   const [progress, setProgress] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
@@ -44,7 +63,7 @@ export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted:
       const contentType = contentTypeOf(file)
       if (!contentType) throw new Error('unsupported')
       setProgress(0)
-      const presigned = await api.videos.uploadURL(video.id, contentType)
+      const presigned = await requestUploadURL(contentType)
       await uploadToStorage(
         presigned.upload_url,
         presigned.method,
@@ -53,7 +72,7 @@ export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted:
         setProgress,
       )
       // Tells the API the object landed; it then probes and builds a thumbnail.
-      await api.videos.complete(video.id)
+      await completeUpload()
     },
     onSuccess: () => {
       setProgress(0)
@@ -63,15 +82,6 @@ export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted:
       setProgress(0)
       toast({ title: toMessage(err), variant: 'error' })
     },
-  })
-
-  const uploadThumb = useMutation({
-    mutationFn: async (file: File) => {
-      const presigned = await api.videos.thumbnailURL(video.id)
-      await uploadToStorage(presigned.upload_url, presigned.method, presigned.headers, file)
-    },
-    onSuccess: () => onCompleted(),
-    onError: (err) => toast({ title: toMessage(err), variant: 'error' }),
   })
 
   function pick(file: File | undefined) {
@@ -89,8 +99,8 @@ export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted:
   }
 
   const busy = upload.isPending
-  const processing = video.status === 'processing' || video.status === 'uploading'
-  const hasFile = video.status === 'ready' || video.status === 'published' || video.status === 'archived'
+  const processing = status === 'processing' || status === 'uploading'
+  const hasFile = status === 'ready' || status === 'published' || status === 'archived'
 
   if (processing) {
     return (
@@ -111,9 +121,7 @@ export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted:
           <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">{t('upload.ready')}</p>
-            <p className="text-xs text-muted-foreground tabular">
-              {clock(video.duration_seconds)}
-            </p>
+            <p className="text-xs tabular text-muted-foreground">{clock(durationSeconds)}</p>
           </div>
           <Button variant="outline" size="sm" onClick={() => inputRef.current?.click()} disabled={busy}>
             {t('upload.replaceFile')}
@@ -157,7 +165,7 @@ export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted:
 
       {busy && <Progress value={progress} />}
 
-      {video.status === 'failed' && (
+      {status === 'failed' && (
         <p className="flex items-center gap-2 rounded-chip bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           {t('upload.failed')}
@@ -181,44 +189,74 @@ export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted:
         }}
       />
 
-      {/* Thumbnail override: processing already extracts one automatically. */}
-      <div className="flex flex-wrap items-center gap-3 rounded-card border border-border p-4">
-        {video.thumbnail_url ? (
-          <img src={video.thumbnail_url} alt="" className="h-12 w-20 rounded-lg object-cover" />
-        ) : (
-          <div className="flex h-12 w-20 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-            <Film className="h-5 w-5" />
-          </div>
-        )}
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium">{t('upload.thumbnail')}</p>
-          <p className="text-xs text-muted-foreground">{t('upload.thumbnailHint')}</p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => thumbRef.current?.click()}
-          disabled={uploadThumb.isPending}
-        >
-          {uploadThumb.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <ImageUp className="h-4 w-4" />
-          )}
-          {t('upload.uploadThumbnail')}
-        </Button>
-        <input
-          ref={thumbRef}
-          type="file"
-          accept="image/jpeg"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0]
-            if (f) uploadThumb.mutate(f)
-            e.target.value = ''
-          }}
-        />
-      </div>
+      {thumbnail}
     </div>
+  )
+}
+
+/** The club-video flavour: adds the custom thumbnail slot. */
+export function UploadPanel({ video, onCompleted }: { video: Video; onCompleted: () => void }) {
+  const { t } = useTranslation()
+  const { toast } = useToast()
+  const toMessage = useErrorMessage()
+  const thumbRef = useRef<HTMLInputElement>(null)
+
+  const uploadThumb = useMutation({
+    mutationFn: async (file: File) => {
+      const presigned = await api.videos.thumbnailURL(video.id)
+      await uploadToStorage(presigned.upload_url, presigned.method, presigned.headers, file)
+    },
+    onSuccess: () => onCompleted(),
+    onError: (err) => toast({ title: toMessage(err), variant: 'error' }),
+  })
+
+  return (
+    <MediaUploadPanel
+      status={video.status}
+      durationSeconds={video.duration_seconds}
+      requestUploadURL={(ct) => api.videos.uploadURL(video.id, ct)}
+      completeUpload={() => api.videos.complete(video.id)}
+      onCompleted={onCompleted}
+      thumbnail={
+        /* Processing already extracts a thumbnail; this is the override. */
+        <div className="flex flex-wrap items-center gap-3 rounded-card border border-border p-4">
+          {video.thumbnail_url ? (
+            <img src={video.thumbnail_url} alt="" className="h-12 w-20 rounded-lg object-cover" />
+          ) : (
+            <div className="flex h-12 w-20 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <Film className="h-5 w-5" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">{t('upload.thumbnail')}</p>
+            <p className="text-xs text-muted-foreground">{t('upload.thumbnailHint')}</p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => thumbRef.current?.click()}
+            disabled={uploadThumb.isPending}
+          >
+            {uploadThumb.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ImageUp className="h-4 w-4" />
+            )}
+            {t('upload.uploadThumbnail')}
+          </Button>
+          <input
+            ref={thumbRef}
+            type="file"
+            accept="image/jpeg"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) uploadThumb.mutate(f)
+              e.target.value = ''
+            }}
+          />
+        </div>
+      }
+    />
   )
 }

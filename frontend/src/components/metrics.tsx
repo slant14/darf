@@ -5,8 +5,9 @@ import { Area, AreaChart, ResponsiveContainer } from 'recharts'
 
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/misc'
+import { InfoHint } from '@/components/InfoHint'
 import { cn } from '@/lib/utils'
-import { compactNumber, clock, delta, deltaTone, percent, rating, watchTime } from '@/lib/format'
+import { compactNumber, delta, deltaTone, duration, percent, rating } from '@/lib/format'
 import { BRAND } from '@/lib/tokens'
 import type { KPI, MetricKey, SeriesPoint } from '@/types/api'
 
@@ -16,24 +17,28 @@ import type { KPI, MetricKey, SeriesPoint } from '@/types/api'
  */
 export function formatMetric(metric: MetricKey | string, value: number): string {
   switch (metric) {
-    case 'watch_time':
-      return watchTime(value)
-    case 'avg_watch_time':
-      return clock(value)
+    case 'training_time':
+      return duration(value)
+    case 'avg_session_time':
+      return duration(value)
     case 'completion_rate':
-    case 'avg_watch_percent':
-    case 'ctr':
       return percent(value)
     case 'avg_rating':
       return rating(value)
+    case 'avg_practices_per_student':
+      return value.toFixed(1)
     default:
       return compactNumber(value)
   }
 }
 
-/** Every KPI in this product is "more is better", so up is always positive. */
+/** Every KPI here is "more is better", so up is always positive. */
 function toneClass(tone: 'up' | 'down' | 'flat'): string {
-  return tone === 'up' ? 'text-emerald-500' : tone === 'down' ? 'text-destructive' : 'text-muted-foreground'
+  return tone === 'up'
+    ? 'text-emerald-500'
+    : tone === 'down'
+      ? 'text-destructive'
+      : 'text-muted-foreground'
 }
 
 export function DeltaPill({ pct }: { pct: number | null | undefined }) {
@@ -56,26 +61,30 @@ export function KpiCard({
   kpi,
   sparkline,
   highlight,
+  accent,
 }: {
   metric: MetricKey
   kpi: KPI | undefined
   sparkline?: SeriesPoint[]
   highlight?: boolean
+  accent?: string
 }) {
   const { t } = useTranslation()
   // SVG gradient ids are document-global, so each card needs its own.
   const gradientId = `kpi-spark-${useId().replace(/:/g, '')}`
+  const color = accent ?? BRAND.green
   if (!kpi) return <Skeleton className="h-[104px] w-full" />
 
   return (
     <Card className={cn(highlight && 'ring-1 ring-primary/40')}>
       <CardContent className="p-5">
-        <p className="truncate text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="flex items-center gap-1.5 truncate text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {t(`metrics.${metric}`)}
+          <InfoHint text={t(`metricHints.${metric}`)} />
         </p>
         <div className="mt-2 flex items-end justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-2xl font-semibold tabular leading-none">
+            <p className="text-2xl font-semibold leading-none tabular">
               {formatMetric(metric, kpi.value)}
             </p>
             <DeltaPill pct={kpi.delta_pct} />
@@ -86,14 +95,14 @@ export function KpiCard({
                 <AreaChart data={sparkline} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
                   <defs>
                     <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={BRAND.green} stopOpacity={0.45} />
-                      <stop offset="100%" stopColor={BRAND.green} stopOpacity={0} />
+                      <stop offset="0%" stopColor={color} stopOpacity={0.45} />
+                      <stop offset="100%" stopColor={color} stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <Area
                     type="monotone"
                     dataKey="value"
-                    stroke={BRAND.green}
+                    stroke={color}
                     strokeWidth={1.5}
                     fill={`url(#${gradientId})`}
                     isAnimationActive={false}
@@ -112,10 +121,12 @@ export function KpiGrid({
   metrics,
   kpis,
   sparkline,
+  accent,
 }: {
   metrics: MetricKey[]
   kpis: Record<MetricKey, KPI> | undefined
   sparkline?: SeriesPoint[]
+  accent?: string
 }) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -126,8 +137,39 @@ export function KpiGrid({
           kpi={kpis?.[m]}
           sparkline={i === 0 ? sparkline : undefined}
           highlight={i === 0}
+          accent={accent}
         />
       ))}
+    </div>
+  )
+}
+
+/** A compact stat for panels that are not the main KPI grid. */
+export function Stat({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string
+  value: string
+  hint?: string
+  tone?: 'default' | 'warning'
+}) {
+  return (
+    <div className="space-y-1">
+      <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+        {label}
+        {hint && <InfoHint text={hint} />}
+      </p>
+      <p
+        className={cn(
+          'text-lg font-semibold tabular',
+          tone === 'warning' && 'text-amber-500',
+        )}
+      >
+        {value}
+      </p>
     </div>
   )
 }

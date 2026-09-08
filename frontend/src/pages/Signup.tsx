@@ -10,23 +10,34 @@ import { useAuth } from '@/auth/AuthContext'
 import { AuthLayout } from '@/components/layout/AuthLayout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Field } from '@/components/ui/label'
+import { Field, Label } from '@/components/ui/label'
 import { SimpleSelect } from '@/components/ui/select'
 import { useErrorMessage } from '@/components/feedback'
-import { SPORTS } from '@/lib/tokens'
-import type { Sport } from '@/types/api'
+import { ColorPicker } from '@/components/ColorPicker'
+import { DEFAULT_CLUB_COLORS } from '@/lib/tokens'
+import { money } from '@/lib/format'
+import type { BillingPlan } from '@/types/api'
 
 // Password floor mirrors the backend's 8-character minimum so the client and
 // the API agree on what a valid sign-up looks like.
 const schema = z.object({
+  club_name: z.string().trim().min(1),
+  city: z.string().trim().optional(),
+  plan: z.enum(['monthly', 'yearly']),
+  primary_color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  secondary_color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  name: z.string().trim().min(1),
   email: z.string().email(),
   password: z.string().min(8),
-  name_ru: z.string().trim().min(1),
-  name_en: z.string().trim().optional(),
-  sport: z.enum(['soccer', 'boxing']),
 })
 
 type FormValues = z.infer<typeof schema>
+
+/** Plan quotas and prices, mirroring `internal/billing`. */
+const PLAN_FACTS: Record<BillingPlan, { quota: number; unit: number }> = {
+  monthly: { quota: 15, unit: 500 },
+  yearly: { quota: 100, unit: 400 },
+}
 
 export default function SignupPage() {
   const { t } = useTranslation()
@@ -38,24 +49,40 @@ export default function SignupPage() {
   const {
     register,
     control,
+    watch,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { email: '', password: '', name_ru: '', name_en: '', sport: 'soccer' },
+    defaultValues: {
+      club_name: '',
+      city: '',
+      plan: 'monthly',
+      primary_color: DEFAULT_CLUB_COLORS.primary,
+      secondary_color: DEFAULT_CLUB_COLORS.secondary,
+      name: '',
+      email: '',
+      password: '',
+    },
   })
+
+  const plan = watch('plan')
+  const facts = PLAN_FACTS[plan]
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null)
     try {
       await signup({
+        club_name: values.club_name,
+        city: values.city?.trim() ? values.city.trim() : undefined,
+        plan: values.plan,
+        primary_color: values.primary_color,
+        secondary_color: values.secondary_color,
+        name: values.name,
         email: values.email,
         password: values.password,
-        name_ru: values.name_ru,
-        name_en: values.name_en?.trim() ? values.name_en.trim() : null,
-        sport: values.sport,
       })
-      // New accounts start as `pending`, so they always land on the status screen.
+      // New clubs start as `pending`, so they always land on the status screen.
       navigate('/account-status', { replace: true })
     } catch (err) {
       setFormError(toMessage(err))
@@ -66,6 +93,7 @@ export default function SignupPage() {
     <AuthLayout
       title={t('auth.signupTitle')}
       subtitle={t('auth.signupSubtitle')}
+      wide
       footer={
         <>
           {t('auth.haveAccount')}{' '}
@@ -75,17 +103,76 @@ export default function SignupPage() {
         </>
       }
     >
-      <form onSubmit={onSubmit} className="space-y-4" noValidate>
-        <Field label={t('auth.email')} htmlFor="email" error={errors.email && t('auth.emailInvalid')}>
-          <Input
-            id="email"
-            type="email"
-            autoComplete="email"
-            autoFocus
-            aria-invalid={Boolean(errors.email)}
-            {...register('email')}
+      <form onSubmit={onSubmit} className="space-y-5" noValidate>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field
+            label={t('auth.clubName')}
+            htmlFor="club_name"
+            error={errors.club_name && t('auth.clubNameRequired')}
+          >
+            <Input id="club_name" autoFocus aria-invalid={Boolean(errors.club_name)} {...register('club_name')} />
+          </Field>
+          <Field label={t('auth.city')} htmlFor="city" hint={t('common.optional')}>
+            <Input id="city" {...register('city')} />
+          </Field>
+        </div>
+
+        <Field label={t('auth.plan')} hint={t('club.quotaLine', { count: facts.quota, price: money(facts.unit) })}>
+          <Controller
+            control={control}
+            name="plan"
+            render={({ field }) => (
+              <SimpleSelect
+                value={field.value}
+                onValueChange={(v) => field.onChange(v as BillingPlan)}
+                ariaLabel={t('auth.plan')}
+                options={[
+                  { value: 'monthly', label: t('plans.monthly') },
+                  { value: 'yearly', label: t('plans.yearly') },
+                ]}
+              />
+            )}
           />
         </Field>
+
+        <div className="space-y-2">
+          <Label>{t('auth.colors')}</Label>
+          <Controller
+            control={control}
+            name="primary_color"
+            render={({ field: primaryField }) => (
+              <Controller
+                control={control}
+                name="secondary_color"
+                render={({ field: secondaryField }) => (
+                  <ColorPicker
+                    primary={primaryField.value}
+                    secondary={secondaryField.value}
+                    onChange={({ primary, secondary }) => {
+                      primaryField.onChange(primary)
+                      secondaryField.onChange(secondary)
+                    }}
+                  />
+                )}
+              />
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label={t('auth.yourName')} htmlFor="name" error={errors.name && t('auth.nameRequired')}>
+            <Input id="name" aria-invalid={Boolean(errors.name)} {...register('name')} />
+          </Field>
+          <Field label={t('auth.email')} htmlFor="email" error={errors.email && t('auth.emailInvalid')}>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              aria-invalid={Boolean(errors.email)}
+              {...register('email')}
+            />
+          </Field>
+        </div>
 
         <Field
           label={t('auth.password')}
@@ -99,34 +186,6 @@ export default function SignupPage() {
             autoComplete="new-password"
             aria-invalid={Boolean(errors.password)}
             {...register('password')}
-          />
-        </Field>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field
-            label={t('auth.nameRu')}
-            htmlFor="name_ru"
-            error={errors.name_ru && t('auth.nameRequired')}
-          >
-            <Input id="name_ru" aria-invalid={Boolean(errors.name_ru)} {...register('name_ru')} />
-          </Field>
-          <Field label={t('auth.nameEn')} htmlFor="name_en" hint={t('common.optional')}>
-            <Input id="name_en" {...register('name_en')} />
-          </Field>
-        </div>
-
-        <Field label={t('auth.sport')}>
-          <Controller
-            control={control}
-            name="sport"
-            render={({ field }) => (
-              <SimpleSelect
-                value={field.value}
-                onValueChange={(v) => field.onChange(v as Sport)}
-                ariaLabel={t('auth.sport')}
-                options={SPORTS.map((s) => ({ value: s, label: t(`sports.${s}`) }))}
-              />
-            )}
           />
         </Field>
 

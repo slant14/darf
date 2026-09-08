@@ -2,290 +2,298 @@ package main
 
 import "github.com/darf/portal/internal/domain"
 
-// seedInstructor is one account to create. Passwords are assigned at run time
-// from the shared dev password so the console output stays short.
-type seedInstructor struct {
-	Key         string // internal handle used to attach videos
-	Email       string
-	NameRU      string
-	NameEN      string
-	Sport       domain.Sport
-	AccentColor string
-	Verified    bool
-	Role        domain.Role
-	Status      domain.Status
-	BioRU       string
-	BioEN       string
+// seedClub is one customer account with its owner login.
+type seedClub struct {
+	Key            string // internal handle used to attach the rest of the data
+	Name           string
+	City           string
+	Plan           domain.BillingPlan
+	PrimaryColor   string
+	SecondaryColor string
+	Status         domain.Status
+	OwnerName      string
+	OwnerEmail     string
+	StaffName      string
+	StaffEmail     string
+	// Students to generate, and how many of them never scanned their code.
+	StudentCount int
+	NeverScanned int
+	// PurchasedCodes is a paid top-up order, so the credit ledger shows both a
+	// plan grant and a purchase.
+	PurchasedCodes int
+	// PendingOrder leaves an unpaid order for the club (and the admin queue).
+	PendingOrder int
 }
 
-// The four coaches are fixed by the brief (§1), plus an admin and one pending
-// sign-up so the approval queue is not empty on a fresh install.
-var seedInstructors = []seedInstructor{
+// Three clubs: two live customers on different plans, and one still waiting for
+// DARF to approve it so the admin queue is not empty on a fresh install.
+var seedClubs = []seedClub{
 	{
-		Key: "admin", Email: "admin@darf.app",
-		NameRU: "Админ", NameEN: "Admin",
-		Sport: domain.SportSoccer, AccentColor: "#22E06B",
-		Verified: true, Role: domain.RoleAdmin, Status: domain.StatusActive,
-		BioRU: "Администратор платформы DARF.",
-		BioEN: "DARF platform administrator.",
+		Key: "sever", Name: "ФК Северная Звезда", City: "Санкт-Петербург",
+		Plan: domain.PlanYearly, PrimaryColor: "#1877E0", SecondaryColor: "#0B1F3A",
+		Status:    domain.StatusActive,
+		OwnerName: "Игорь Соколов", OwnerEmail: "owner@severnaya.club",
+		StaffName: "Мария Крылова", StaffEmail: "staff@severnaya.club",
+		StudentCount: 46, NeverScanned: 6, PurchasedCodes: 25, PendingOrder: 40,
 	},
 	{
-		Key: "rich", Email: "rich@darf.app",
-		NameRU: "Рич", NameEN: "Rich",
-		Sport: domain.SportBoxing, AccentColor: "#8E4A49",
-		Verified: true, Role: domain.RoleInstructor, Status: domain.StatusActive,
-		BioRU: "Тренер по боксу. Ставлю технику удара и работу на мешке.",
-		BioEN: "Boxing coach. Punch mechanics and heavy-bag work.",
+		Key: "granit", Name: "ФК Гранит", City: "Екатеринбург",
+		Plan: domain.PlanMonthly, PrimaryColor: "#B71C1C", SecondaryColor: "#161616",
+		Status:    domain.StatusActive,
+		OwnerName: "Алексей Панов", OwnerEmail: "owner@granit.club",
+		StudentCount: 24, NeverScanned: 4, PurchasedCodes: 15,
 	},
 	{
-		Key: "ricky", Email: "ricky@darf.app",
-		NameRU: "Рики", NameEN: "Ricky",
-		Sport: domain.SportBoxing, AccentColor: "#B71C1C",
-		Verified: true, Role: domain.RoleInstructor, Status: domain.StatusActive,
-		BioRU: "Бокс: защита, работа ног и выносливость на дистанции.",
-		BioEN: "Boxing: defence, footwork and endurance at range.",
-	},
-	{
-		Key: "pano", Email: "pano@darf.app",
-		NameRU: "Пано", NameEN: "Pano",
-		Sport: domain.SportSoccer, AccentColor: "#3A6EA5",
-		Verified: true, Role: domain.RoleInstructor, Status: domain.StatusActive,
-		BioRU: "Футбол: пас, приём и разбор игровых ситуаций.",
-		BioEN: "Football: passing, first touch and game situations.",
-	},
-	{
-		Key: "marco", Email: "marco@darf.app",
-		NameRU: "Марко", NameEN: "Marco",
-		Sport: domain.SportSoccer, AccentColor: "#2E8B7F",
-		Verified: true, Role: domain.RoleInstructor, Status: domain.StatusActive,
-		BioRU: "Футбол: работа ног, слабая нога и скоростные дриблинги.",
-		BioEN: "Football: footwork, weak foot and speed dribbling.",
-	},
-	{
-		Key: "newcoach", Email: "newcoach@darf.app",
-		NameRU: "Новый тренер", NameEN: "New Coach",
-		Sport: domain.SportBoxing, AccentColor: "#7E57C2",
-		Verified: false, Role: domain.RoleInstructor, Status: domain.StatusPending,
-		BioRU: "Заявка на подтверждение аккаунта.",
-		BioEN: "Awaiting account approval.",
+		Key: "vostok", Name: "ФК Восток", City: "Новосибирск",
+		Plan: domain.PlanMonthly, PrimaryColor: "#E08A00", SecondaryColor: "#1B3A57",
+		Status:    domain.StatusPending,
+		OwnerName: "Дмитрий Ершов", OwnerEmail: "owner@vostok.club",
 	},
 }
 
-// seedVideo is one catalogue entry. `Popularity` scales the generated daily
-// views so the top-videos list is stable and believable rather than uniform.
+// seedTrainer is a coach the club credits its videos to.
+type seedTrainer struct {
+	Club  string
+	Key   string
+	Name  string
+	Title string
+}
+
+var seedTrainers = []seedTrainer{
+	{Club: "sever", Key: "pano", Name: "Пано Дмитриев", Title: "Тренер по технике"},
+	{Club: "sever", Key: "marco", Name: "Марко Ильин", Title: "Тренер по физподготовке"},
+	{Club: "sever", Key: "lena", Name: "Елена Ким", Title: "Тренер вратарей"},
+	{Club: "granit", Key: "rus", Name: "Руслан Гаджиев", Title: "Главный тренер"},
+	{Club: "granit", Key: "oleg", Name: "Олег Тарасов", Title: "Тренер U15"},
+}
+
+// squads are the groups a club splits its roster into.
+var squads = []string{"U13", "U15", "U17", "Основной состав"}
+
+// studentNames are Russian first name + surname pairs. Only the name is ever
+// stored for a student, which is the whole point of the QR-based identity.
+var studentNames = []string{
+	"Артём Волков", "Иван Смирнов", "Кирилл Морозов", "Максим Лебедев", "Никита Козлов",
+	"Егор Новиков", "Даниил Орлов", "Матвей Соколов", "Тимофей Попов", "Роман Зайцев",
+	"Марк Фёдоров", "Лев Кузнецов", "Александр Ершов", "Михаил Гусев", "Дмитрий Беляев",
+	"Пётр Крылов", "Илья Сорокин", "Глеб Тихонов", "Савелий Панов", "Арсений Дроздов",
+	"Владислав Ковалёв", "Богдан Русаков", "Степан Ефимов", "Фёдор Некрасов", "Ярослав Титов",
+	"Григорий Шилов", "Антон Мельников", "Сергей Логинов", "Юрий Ситников", "Виктор Агеев",
+	"Олег Родин", "Андрей Демидов", "Николай Жуков", "Вадим Карпов", "Рустам Салимов",
+	"Тимур Ахметов", "Амир Валиев", "Давид Саркисян", "Георгий Мхитарян", "Артур Оганесян",
+	"Софья Белова", "Анна Гордеева", "Полина Ефремова", "Варвара Исаева", "Дарья Кулагина",
+	"Алиса Миронова", "Ева Наумова", "Кира Оськина", "Милана Панкратова", "Ульяна Рогова",
+}
+
+// seedVideo is one training. An empty Club marks a general DARF library video
+// every club's students receive; otherwise it belongs to that club alone.
 type seedVideo struct {
-	Instructor string
+	Club       string
+	Trainer    string
 	TitleRU    string
 	TitleEN    string
 	DescRU     string
 	DescEN     string
-	Sport      domain.Sport
 	Level      domain.SkillLevel
 	Tags       []string
 	Duration   int // seconds
-	Points     int // 120–430 per the brief
-	IsFree     bool
-	Popularity float64 // 0.4 (long tail) … 1.8 (hero lesson)
+	Points     int
+	Popularity float64 // 0.4 (rarely picked) … 1.8 (the drill everyone does)
 }
 
-// 21 published lessons, weighted towards the free/novice end of the catalogue
-// so the analytics show the "free and novice perform better" shape the brief
-// describes.
+// The DARF library plus each club's own uploads.
 var seedVideos = []seedVideo{
-	// ---- Rich (boxing) ------------------------------------------------------
+	// ---- General DARF library ----------------------------------------------
 	{
-		Instructor: "rich",
-		TitleRU:    "Базовый прямой удар", TitleEN: "The basic straight punch",
-		DescRU: "Постановка ног, вращение корпуса и возврат руки в защиту.",
-		DescEN: "Foot placement, hip rotation and returning the hand to guard.",
-		Sport:  domain.SportBoxing, Level: domain.LevelNovice,
-		Tags:     []string{"Руки", "Корпус", "До 10 минут"},
-		Duration: 480, Points: 140, IsFree: true, Popularity: 1.8,
-	},
-	{
-		Instructor: "rich",
-		TitleRU:    "Разминка перед боксом", TitleEN: "Boxing warm-up",
-		DescRU: "Восемь минут суставной разминки перед работой на мешке.",
-		DescEN: "Eight minutes of joint mobility before hitting the bag.",
-		Sport:  domain.SportBoxing, Level: domain.LevelNovice,
-		Tags:     []string{"Разминка", "Кардио", "До 10 минут"},
-		Duration: 420, Points: 120, IsFree: true, Popularity: 1.5,
-	},
-	{
-		Instructor: "rich",
-		TitleRU:    "Двойка по мешку", TitleEN: "One-two on the heavy bag",
-		DescRU: "Связка из двух ударов с переносом веса и контролем дистанции.",
-		DescEN: "A two-punch combination with weight transfer and range control.",
-		Sport:  domain.SportBoxing, Level: domain.LevelBeginner,
-		Tags:     []string{"Боксёрский мешок", "Руки", "Атака"},
-		Duration: 660, Points: 190, IsFree: true, Popularity: 1.2,
-	},
-	{
-		Instructor: "rich",
-		TitleRU:    "Работа корпусом по мешку", TitleEN: "Body work on the bag",
-		DescRU: "Удары по корпусу, смена уровней и выход из размена.",
-		DescEN: "Body shots, level changes and exiting the exchange.",
-		Sport:  domain.SportBoxing, Level: domain.LevelIntermediate,
-		Tags:     []string{"Боксёрский мешок", "Корпус", "Быстрый темп"},
-		Duration: 900, Points: 260, IsFree: false, Popularity: 0.9,
-	},
-	{
-		Instructor: "rich",
-		TitleRU:    "Серии в быстром темпе", TitleEN: "High-tempo combinations",
-		DescRU: "Длинные серии на скорость с контролем дыхания.",
-		DescEN: "Long combinations for speed with controlled breathing.",
-		Sport:  domain.SportBoxing, Level: domain.LevelAdvanced,
-		Tags:     []string{"Атака", "Быстрый темп", "Выносливость"},
-		Duration: 1080, Points: 330, IsFree: false, Popularity: 0.6,
-	},
-	{
-		Instructor: "rich",
-		TitleRU:    "Спарринг-ритм для опытных", TitleEN: "Sparring rhythm for experts",
-		DescRU: "Разбор ритма размена и работы на опережение.",
-		DescEN: "Breaking down exchange rhythm and beating the opponent to the punch.",
-		Sport:  domain.SportBoxing, Level: domain.LevelExpert,
-		Tags:     []string{"Атака", "Защита", "Быстрый темп"},
-		Duration: 1320, Points: 430, IsFree: false, Popularity: 0.4,
-	},
-
-	// ---- Ricky (boxing) -----------------------------------------------------
-	{
-		Instructor: "ricky",
-		TitleRU:    "Стойка и защита руками", TitleEN: "Stance and hand defence",
-		DescRU: "Как держать руки, чтобы не пропускать прямые.",
-		DescEN: "Hand position that stops straight punches getting through.",
-		Sport:  domain.SportBoxing, Level: domain.LevelNovice,
-		Tags:     []string{"Защита", "Руки", "До 10 минут"},
-		Duration: 540, Points: 150, IsFree: true, Popularity: 1.6,
-	},
-	{
-		Instructor: "ricky",
-		TitleRU:    "Уклоны и нырки", TitleEN: "Slips and rolls",
-		DescRU: "Уходим с линии атаки без потери равновесия.",
-		DescEN: "Leaving the line of attack without losing balance.",
-		Sport:  domain.SportBoxing, Level: domain.LevelBeginner,
-		Tags:     []string{"Защита", "Корпус", "Медленный темп"},
-		Duration: 720, Points: 200, IsFree: true, Popularity: 1.3,
-	},
-	{
-		Instructor: "ricky",
-		TitleRU:    "Работа ног в боксе", TitleEN: "Boxing footwork",
-		DescRU: "Шаги, развороты и удержание удобной дистанции.",
-		DescEN: "Steps, pivots and holding your preferred range.",
-		Sport:  domain.SportBoxing, Level: domain.LevelIntermediate,
-		Tags:     []string{"Работа ног", "Защита"},
-		Duration: 840, Points: 250, IsFree: false, Popularity: 0.95,
-	},
-	{
-		Instructor: "ricky",
-		TitleRU:    "Кардио-раунды", TitleEN: "Cardio rounds",
-		DescRU: "Шесть раундов на выносливость без снаряжения.",
-		DescEN: "Six endurance rounds, no equipment needed.",
-		Sport:  domain.SportBoxing, Level: domain.LevelBeginner,
-		Tags:     []string{"Кардио", "Выносливость", "Быстрый темп"},
-		Duration: 960, Points: 230, IsFree: true, Popularity: 1.1,
-	},
-	{
-		Instructor: "ricky",
-		TitleRU:    "Контратака после защиты", TitleEN: "Counter after the block",
-		DescRU: "Мгновенный ответ после уклона или блока.",
-		DescEN: "Immediate answer after a slip or a block.",
-		Sport:  domain.SportBoxing, Level: domain.LevelAdvanced,
-		Tags:     []string{"Защита", "Атака", "Быстрый темп"},
-		Duration: 1140, Points: 350, IsFree: false, Popularity: 0.55,
-	},
-
-	// ---- Pano (soccer) ------------------------------------------------------
-	{
-		Instructor: "pano",
-		TitleRU:    "Пас внутренней стороной стопы", TitleEN: "Inside-foot passing",
+		TitleRU: "Пас внутренней стороной стопы", TitleEN: "Inside-foot passing",
 		DescRU: "Точность короткого паса и правильная опорная нога.",
 		DescEN: "Short-pass accuracy and correct standing-foot placement.",
-		Sport:  domain.SportSoccer, Level: domain.LevelNovice,
-		Tags:     []string{"Пас", "До 10 минут"},
-		Duration: 450, Points: 130, IsFree: true, Popularity: 1.75,
+		Level:  domain.LevelNovice, Tags: []string{"Пас", "До 10 минут"},
+		Duration: 450, Points: 130, Popularity: 1.8,
 	},
 	{
-		Instructor: "pano",
-		TitleRU:    "Разминка с мячом", TitleEN: "Warm-up with the ball",
+		TitleRU: "Разминка с мячом", TitleEN: "Warm-up with the ball",
 		DescRU: "Разогрев и первые касания перед тренировкой.",
 		DescEN: "Getting warm and finding your first touch before training.",
-		Sport:  domain.SportSoccer, Level: domain.LevelNovice,
-		Tags:     []string{"Разминка", "Работа ног", "До 10 минут"},
-		Duration: 400, Points: 120, IsFree: true, Popularity: 1.45,
+		Level:  domain.LevelNovice, Tags: []string{"Разминка", "Работа ног", "До 10 минут"},
+		Duration: 400, Points: 120, Popularity: 1.7,
 	},
 	{
-		Instructor: "pano",
-		TitleRU:    "Приём и первый разворот", TitleEN: "First touch and turn",
+		TitleRU: "Приём мяча и первый разворот", TitleEN: "First touch and turn",
 		DescRU: "Приём мяча с разворотом в свободную зону.",
 		DescEN: "Receiving with a turn into open space.",
-		Sport:  domain.SportSoccer, Level: domain.LevelBeginner,
-		Tags:     []string{"Пас", "Работа ног", "Медленный темп"},
-		Duration: 690, Points: 195, IsFree: true, Popularity: 1.15,
+		Level:  domain.LevelBeginner, Tags: []string{"Приём мяча", "Работа ног", "Медленный темп"},
+		Duration: 690, Points: 195, Popularity: 1.3,
 	},
 	{
-		Instructor: "pano",
-		TitleRU:    "Длинный пас через линию", TitleEN: "Long ball through the line",
-		DescRU: "Техника длинной передачи и выбор момента.",
-		DescEN: "Long-pass technique and picking the moment.",
-		Sport:  domain.SportSoccer, Level: domain.LevelIntermediate,
-		Tags:     []string{"Пас", "Атака"},
-		Duration: 810, Points: 265, IsFree: false, Popularity: 0.85,
-	},
-	{
-		Instructor: "pano",
-		TitleRU:    "Игра в одно касание", TitleEN: "One-touch play",
-		DescRU: "Скорость принятия решений в тесном пространстве.",
-		DescEN: "Decision speed in tight spaces.",
-		Sport:  domain.SportSoccer, Level: domain.LevelAdvanced,
-		Tags:     []string{"Пас", "Быстрый темп", "Атака"},
-		Duration: 1020, Points: 340, IsFree: false, Popularity: 0.6,
-	},
-	{
-		Instructor: "pano",
-		TitleRU:    "Разбор позиционной атаки", TitleEN: "Positional attack breakdown",
-		DescRU: "Как команда вскрывает низкий блок соперника.",
-		DescEN: "How a team opens up a deep defensive block.",
-		Sport:  domain.SportSoccer, Level: domain.LevelExpert,
-		Tags:     []string{"Атака", "Пас", "Медленный темп"},
-		Duration: 1260, Points: 420, IsFree: false, Popularity: 0.42,
-	},
-
-	// ---- Marco (soccer) -----------------------------------------------------
-	{
-		Instructor: "marco",
-		TitleRU:    "Ведение мяча для начинающих", TitleEN: "Dribbling for beginners",
+		TitleRU: "Ведение мяча для начинающих", TitleEN: "Dribbling for beginners",
 		DescRU: "Первые шаги в ведении: касания, взгляд, контроль.",
 		DescEN: "Dribbling basics: touches, head up, control.",
-		Sport:  domain.SportSoccer, Level: domain.LevelNovice,
-		Tags:     []string{"Работа ног", "До 10 минут"},
-		Duration: 510, Points: 135, IsFree: true, Popularity: 1.65,
+		Level:  domain.LevelNovice, Tags: []string{"Дриблинг", "Работа ног", "До 10 минут"},
+		Duration: 510, Points: 135, Popularity: 1.6,
 	},
 	{
-		Instructor: "marco",
-		TitleRU:    "Слабая нога: база", TitleEN: "Weak foot: the basics",
+		TitleRU: "Слабая нога: база", TitleEN: "Weak foot: the basics",
 		DescRU: "Простые упражнения, чтобы догнать слабую ногу.",
 		DescEN: "Simple drills to bring your weak foot up to speed.",
-		Sport:  domain.SportSoccer, Level: domain.LevelBeginner,
-		Tags:     []string{"Слабая нога", "Работа ног", "Медленный темп"},
-		Duration: 630, Points: 185, IsFree: true, Popularity: 1.25,
+		Level:  domain.LevelBeginner, Tags: []string{"Слабая нога", "Работа ног", "Медленный темп"},
+		Duration: 630, Points: 185, Popularity: 1.25,
 	},
 	{
-		Instructor: "marco",
-		TitleRU:    "Скоростной дриблинг", TitleEN: "Speed dribbling",
+		TitleRU: "Удар по воротам с хода", TitleEN: "Finishing on the run",
+		DescRU: "Постановка стопы и корпуса при ударе в движении.",
+		DescEN: "Foot and body position when striking on the move.",
+		Level:  domain.LevelIntermediate, Tags: []string{"Удар по воротам", "Атака"},
+		Duration: 780, Points: 250, Popularity: 1.1,
+	},
+	{
+		TitleRU: "Скоростной дриблинг", TitleEN: "Speed dribbling",
 		DescRU: "Ведение на скорости с обводкой фишек.",
 		DescEN: "Dribbling at pace through cones.",
-		Sport:  domain.SportSoccer, Level: domain.LevelIntermediate,
-		Tags:     []string{"Работа ног", "Быстрый темп", "Кардио"},
-		Duration: 780, Points: 255, IsFree: false, Popularity: 0.9,
+		Level:  domain.LevelIntermediate, Tags: []string{"Дриблинг", "Быстрый темп", "Скорость"},
+		Duration: 720, Points: 255, Popularity: 0.95,
 	},
 	{
-		Instructor: "marco",
-		TitleRU:    "Выносливость полевого игрока", TitleEN: "Outfield endurance",
+		TitleRU: "Оборона один в один", TitleEN: "Defending one-on-one",
+		DescRU: "Позиция корпуса и выбор момента для отбора.",
+		DescEN: "Body shape and picking the moment to tackle.",
+		Level:  domain.LevelIntermediate, Tags: []string{"Защита", "Работа ног"},
+		Duration: 840, Points: 260, Popularity: 0.85,
+	},
+	{
+		TitleRU: "Выносливость полевого игрока", TitleEN: "Outfield endurance",
 		DescRU: "Интервальная работа под игровую нагрузку.",
 		DescEN: "Interval work matched to match-day load.",
-		Sport:  domain.SportSoccer, Level: domain.LevelAdvanced,
-		Tags:     []string{"Выносливость", "Кардио", "Быстрый темп"},
-		Duration: 1140, Points: 345, IsFree: false, Popularity: 0.5,
+		Level:  domain.LevelAdvanced, Tags: []string{"Выносливость", "Кардио", "Быстрый темп"},
+		Duration: 1140, Points: 345, Popularity: 0.6,
+	},
+	{
+		TitleRU: "Разбор позиционной атаки", TitleEN: "Positional attack breakdown",
+		DescRU: "Как команда вскрывает низкий блок соперника.",
+		DescEN: "How a team opens up a deep defensive block.",
+		Level:  domain.LevelExpert, Tags: []string{"Атака", "Пас", "Медленный темп"},
+		Duration: 1260, Points: 420, Popularity: 0.45,
+	},
+
+	// ---- ФК Северная Звезда -------------------------------------------------
+	{
+		Club: "sever", Trainer: "pano",
+		TitleRU: "Наш пас в три касания", TitleEN: "Our three-touch passing drill",
+		DescRU: "Клубное упражнение на скорость обработки мяча.",
+		DescEN: "The club's drill for speed of ball handling.",
+		Level:  domain.LevelBeginner, Tags: []string{"Пас", "Быстрый темп", "Приём мяча"},
+		Duration: 600, Points: 200, Popularity: 1.5,
+	},
+	{
+		Club: "sever", Trainer: "pano",
+		TitleRU: "Стандарты: угловой", TitleEN: "Set pieces: corner routine",
+		DescRU: "Розыгрыш углового, который мы ставим на предсезонке.",
+		DescEN: "The corner routine we drill in pre-season.",
+		Level:  domain.LevelIntermediate, Tags: []string{"Стандарты", "Атака"},
+		Duration: 720, Points: 240, Popularity: 0.9,
+	},
+	{
+		Club: "sever", Trainer: "marco",
+		TitleRU: "Скоростная лестница", TitleEN: "Speed ladder circuit",
+		DescRU: "Координация и частота шага перед игрой.",
+		DescEN: "Coordination and step frequency before a match.",
+		Level:  domain.LevelBeginner, Tags: []string{"Скорость", "Работа ног", "Кардио"},
+		Duration: 540, Points: 175, Popularity: 1.35,
+	},
+	{
+		Club: "sever", Trainer: "marco",
+		TitleRU: "Восстановление после матча", TitleEN: "Post-match recovery",
+		DescRU: "Заминка и растяжка на следующий день после игры.",
+		DescEN: "Cool-down and stretching the day after a match.",
+		Level:  domain.LevelNovice, Tags: []string{"Разминка", "До 10 минут"},
+		Duration: 480, Points: 140, Popularity: 1.15,
+	},
+	{
+		Club: "sever", Trainer: "lena",
+		TitleRU: "Вратарь: игра ногами", TitleEN: "Goalkeeper: playing out",
+		DescRU: "Приём и первый пас вратаря под давлением.",
+		DescEN: "A keeper's first touch and pass under pressure.",
+		Level:  domain.LevelAdvanced, Tags: []string{"Вратарь", "Пас", "Приём мяча"},
+		Duration: 900, Points: 300, Popularity: 0.5,
+	},
+
+	// ---- ФК Гранит ----------------------------------------------------------
+	{
+		Club: "granit", Trainer: "rus",
+		TitleRU: "Прессинг в четвёрке", TitleEN: "Pressing in fours",
+		DescRU: "Клубная схема прессинга на чужой половине.",
+		DescEN: "The club's pressing scheme in the opposition half.",
+		Level:  domain.LevelAdvanced, Tags: []string{"Защита", "Выносливость", "Быстрый темп"},
+		Duration: 960, Points: 320, Popularity: 0.8,
+	},
+	{
+		Club: "granit", Trainer: "rus",
+		TitleRU: "Удар с дальней дистанции", TitleEN: "Long-range shooting",
+		DescRU: "Техника удара с 20–25 метров.",
+		DescEN: "Striking technique from 20–25 metres.",
+		Level:  domain.LevelIntermediate, Tags: []string{"Удар по воротам", "Атака"},
+		Duration: 660, Points: 245, Popularity: 1.2,
+	},
+	{
+		Club: "granit", Trainer: "oleg",
+		TitleRU: "U15: работа с мячом дома", TitleEN: "U15: ball work at home",
+		DescRU: "Домашнее задание для младшей группы, без снаряжения.",
+		DescEN: "Homework for the younger group, no equipment needed.",
+		Level:  domain.LevelNovice, Tags: []string{"Дриблинг", "Работа ног", "До 10 минут"},
+		Duration: 420, Points: 130, Popularity: 1.55,
+	},
+	{
+		Club: "granit", Trainer: "oleg",
+		TitleRU: "Слабая нога: наши упражнения", TitleEN: "Weak foot: our drills",
+		DescRU: "Тот же принцип, но с клубными связками.",
+		DescEN: "The same principle, with the club's own combinations.",
+		Level:  domain.LevelBeginner, Tags: []string{"Слабая нога", "Дриблинг"},
+		Duration: 690, Points: 205, Popularity: 1.05,
+	},
+}
+
+// seedRequest is a special-training request in a given state, so the club's
+// mailbox and the experts' queue both have something in them.
+type seedRequest struct {
+	Club        string
+	Title       string
+	Description string
+	Level       domain.SkillLevel
+	Tags        []string
+	Equipment   string
+	Athletes    int
+	Status      domain.RequestStatus
+	Complexity  domain.Complexity
+	PriceCents  int
+	ExpertNotes string
+}
+
+var seedRequests = []seedRequest{
+	{
+		Club:  "sever",
+		Title: "Ротация тройки в атаке",
+		Description: "Хотим упражнение на ротацию тройки нападающих: смена позиций " +
+			"на скорости с завершением. На видео показываем схему на макете и на поле.",
+		Level: domain.LevelAdvanced, Tags: []string{"Атака", "Пас", "Быстрый темп"},
+		Equipment: "12 фишек, 2 мяча", Athletes: 6,
+		Status: domain.RequestQuoted, Complexity: domain.ComplexityAdvanced, PriceCents: 48000,
+		ExpertNotes: "Упражнение требует распознавания трёх игроков в кадре и оценки " +
+			"момента передачи — это продвинутая настройка камеры, но выполнимо.",
+	},
+	{
+		Club:        "sever",
+		Title:       "Вратарь: реакция на добивание",
+		Description: "Нужно упражнение для вратарей на реакцию после первого сейва.",
+		Level:       domain.LevelExpert, Tags: []string{"Вратарь", "Скорость"},
+		Equipment: "Ворота, 5 мячей", Athletes: 2,
+		Status: domain.RequestSubmitted,
+	},
+	{
+		Club:        "granit",
+		Title:       "Отбор мяча в подкате",
+		Description: "Разбор техники подката для U17 с контролем безопасности.",
+		Level:       domain.LevelIntermediate, Tags: []string{"Защита"},
+		Equipment: "Мягкое покрытие", Athletes: 10,
+		Status: domain.RequestDraft,
 	},
 }

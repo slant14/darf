@@ -37,7 +37,10 @@ func TestParseWindowDefaultsTo28Days(t *testing.T) {
 }
 
 func TestParseWindowNamedRanges(t *testing.T) {
-	for _, tc := range []struct{ query, name string; days int }{
+	for _, tc := range []struct {
+		query, name string
+		days        int
+	}{
 		{"range=7d", "7d", 7},
 		{"range=28d", "28d", 28},
 		{"range=90d", "90d", 90},
@@ -68,9 +71,9 @@ func TestParseWindowExplicitDates(t *testing.T) {
 
 func TestParseWindowRejectsBadInput(t *testing.T) {
 	for _, query := range []string{
-		"range=42d",                 // not one of the allowed ranges
-		"from=not-a-date",           // unparseable
-		"from=2026-02-01&to=nope",   // unparseable end
+		"range=42d",                     // not one of the allowed ranges
+		"from=not-a-date",               // unparseable
+		"from=2026-02-01&to=nope",       // unparseable end
 		"from=2026-02-10&to=2026-02-01", // inverted range
 	} {
 		r := httptest.NewRequest("GET", "/analytics/overview?"+query, nil)

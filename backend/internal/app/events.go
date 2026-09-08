@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,14 +25,12 @@ type eventReq struct {
 
 type eventsReq struct {
 	AppUserID string     `json:"app_user_id"`
-	Platform  *string    `json:"platform"`
-	Language  *string    `json:"language"`
-	Country   *string    `json:"country"`
 	Events    []eventReq `json:"events"`
 }
 
-// Events ingests a batch of analytics events (the analytics source). Batches are
-// accepted for offline buffering and deduped on client_event_id.
+// Events ingests a batch of training events. Batches are accepted for offline
+// buffering and deduped on client_event_id. The app user is resolved to a
+// student here, so every rollup downstream already knows which club trained.
 func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 	var req eventsReq
 	if err := httpx.DecodeJSON(w, r, &req, 4*1024*1024); err != nil {
@@ -51,22 +50,17 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	batch := analytics.Batch{AppUserID: req.AppUserID, Country: req.Country}
-	if req.Platform != nil {
-		p := domain.Platform(*req.Platform)
-		if !p.Valid() {
-			httpx.WriteError(w, r, httpx.ErrValidation("invalid platform"))
-			return
-		}
-		batch.Platform = &p
+	batch := analytics.Batch{AppUserID: req.AppUserID}
+	// An unactivated device is still accepted: the events are stored, they just
+	// belong to no club until the student scans their code.
+	student, err := h.students.GetByAppUser(r.Context(), req.AppUserID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		httpx.WriteError(w, r, err)
+		return
 	}
-	if req.Language != nil {
-		l := domain.Language(*req.Language)
-		if !l.Valid() {
-			httpx.WriteError(w, r, httpx.ErrValidation("invalid language"))
-			return
-		}
-		batch.Language = &l
+	if student != nil {
+		batch.StudentID = &student.ID
+		batch.ClubID = &student.ClubID
 	}
 
 	batch.Events = make([]analytics.BatchEvent, 0, len(req.Events))

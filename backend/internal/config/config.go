@@ -47,6 +47,9 @@ type Config struct {
 
 	// Mobile contract
 	AppAPIKey string // X-DARF-App-Key
+	// ActivationBaseURL is the deep link a student's QR code encodes; the app
+	// opens it and posts the code to /app/activate.
+	ActivationBaseURL string
 
 	// Upload limits
 	MaxUploadBytes   int64
@@ -79,6 +82,7 @@ func Load() (*Config, error) {
 		FFprobePath:       getenv("FFPROBE_PATH", "ffprobe"),
 		FFmpegPath:        getenv("FFMPEG_PATH", "ffmpeg"),
 		AppAPIKey:         getenv("APP_API_KEY", "darf-dev-app-key"),
+		ActivationBaseURL: getenv("ACTIVATION_BASE_URL", "https://app.darf.app/activate"),
 		MaxUploadBytes:    getint64("MAX_UPLOAD_BYTES", 2*1024*1024*1024), // 2 GiB
 		MaxDurationSecs:   int(getint64("MAX_DURATION_SECONDS", 3600)),
 		AllowedMimeTypes:  getlist("ALLOWED_MIME_TYPES", "video/mp4,video/quicktime,video/webm"),
