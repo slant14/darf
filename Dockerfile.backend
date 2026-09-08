@@ -1,0 +1,49 @@
+# DARF API — built from the repository root so Render (and compose) can use a
+# single build context for the whole monorepo.
+#
+#   docker build -f Dockerfile.backend -t darf-api .
+#
+# Render: Dockerfile Path = ./Dockerfile.backend, Docker Build Context = .
+
+# ---- build stage ------------------------------------------------------------
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+
+# Cache module downloads: this layer only busts when go.mod/go.sum change.
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+
+COPY backend/ ./
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/api  ./cmd/api \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/seed ./cmd/seed
+
+# ---- test stage -------------------------------------------------------------
+# Reuses the build stage so the module cache is already warm: `make test` needs
+# no network and no Go toolchain on the host.
+FROM build AS test
+CMD ["go", "test", "./..."]
+
+# ---- runtime stage ----------------------------------------------------------
+FROM alpine:3.20
+# ffmpeg/ffprobe are required by the media worker, not optional extras.
+RUN apk add --no-cache ffmpeg ca-certificates tzdata \
+ && adduser -D -u 10001 darf
+WORKDIR /app
+COPY --from=build /out/api  /app/api
+COPY --from=build /out/seed /app/seed
+
+# Render assigns the listening port through $PORT; the API reads HTTP_ADDR.
+# The shim bridges the two without hard-coding either, and still forwards
+# flags (e.g. `-migrate-only`) to the server.
+RUN printf '%s\n' \
+    '#!/bin/sh' \
+    'set -e' \
+    'if [ -z "$HTTP_ADDR" ]; then export HTTP_ADDR=":${PORT:-8080}"; fi' \
+    'exec /app/api "$@"' \
+    > /app/entrypoint.sh \
+ && chmod +x /app/entrypoint.sh
+
+USER darf
+ENV PORT=8080
+EXPOSE 8080
+ENTRYPOINT ["/app/entrypoint.sh"]

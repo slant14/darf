@@ -39,7 +39,10 @@ services:
   # (media.Storage.EnsureBucket), so no separate one-shot setup container.
   backend:
     build:
-      context: ./backend
+      # Context is the repo root: both images build from root Dockerfiles so the
+      # same files deploy locally and on Render.
+      context: .
+      dockerfile: Dockerfile.backend
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,13 +69,14 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      context: .
+      dockerfile: Dockerfile.frontend
       args:
         VITE_API_URL: "http://localhost:8080/api/v1"
     depends_on:
       - backend
     ports:
-      - "5173:80"
+      - "5173:8080"
 
 volumes:
   pgdata:

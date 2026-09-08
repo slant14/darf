@@ -1,0 +1,28 @@
+# Build context for both root Dockerfiles is the repository root, so keep it
+# small: everything below is either rebuilt inside the image or irrelevant to it.
+.git
+.gitignore
+.github
+.claude
+.vscode
+docs
+*.md
+.env
+.env.*
+!.env.example
+
+# Node / frontend
+**/node_modules
+frontend/dist
+frontend/.vite
+*.log
+
+# Go
+backend/bin
+backend/api
+backend/seed
+coverage.out
+
+# Local data volumes
+pgdata
+miniodata

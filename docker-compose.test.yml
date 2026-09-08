@@ -3,13 +3,14 @@
 #
 #   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm backend-test
 #
-# It builds the `test` stage of backend/Dockerfile, which reuses the build
+# It builds the `test` stage of Dockerfile.backend, which reuses the build
 # stage's warm module cache. The suite is pure unit tests (rollup maths, JWTs,
 # cursors, domain rules), so it needs no database and starts nothing else.
 services:
   backend-test:
     build:
-      context: ./backend
+      context: .
+      dockerfile: Dockerfile.backend
       target: test
     command: ["go", "test", "./..."]
 
@@ -17,6 +18,7 @@ services:
   # what catches drift between the React code and the API response types.
   frontend-test:
     build:
-      context: ./frontend
+      context: .
+      dockerfile: Dockerfile.frontend
       target: test
     command: ["npx", "tsc", "--noEmit"]
